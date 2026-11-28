@@ -146,6 +146,47 @@ function Set-Prop($obj, $name, $value) {
   else { $obj | Add-Member -NotePropertyName $name -NotePropertyValue $value -Force }
 }
 
+# 先把缺失字段补齐：Rust 侧 AppSettings 里 x/y/scale/alwaysOnTop 等没有 serde 默认值，
+# 少任何一个都会整体解析失败，应用回退到默认设置（猫变回经典小黑猫）。
+$defaults = [ordered]@{
+  x = $null
+  y = $null
+  scale = 1.0
+  opacity = 1.0
+  alwaysOnTop = $true
+  clickThroughLocked = $false
+  showKeyBubbles = $true
+  soundEnabled = $true
+  typingSoundEnabled = $false
+  autostart = $false
+  catBreed = 'black'
+  mcpEnabled = $true
+  mcpPort = 27420
+  keyboardLayout = '65'
+  keyboardOrientation = 'cat'
+  privacyPasswordGuard = $true
+  tailKeyMode = 'smart'
+  tailKeyIds = @('enter', 'space', 'bs', 'esc')
+  obsEnabled = $false
+  obsPort = 27421
+  obsHidePet = $false
+  liveCaptureEnabled = $false
+  liveChromaColor = 'blue'
+  liveHidePet = $false
+  renderMode = '2d'
+  collarColor = 'none'
+  headphoneMode = 'off'
+  fpsCap = 0
+  language = 'auto'
+  shiftAnimation = $true
+  shiftVoice = $true
+}
+foreach ($k in $defaults.Keys) {
+  if (-not ($settings.PSObject.Properties.Name -contains $k)) {
+    Set-Prop $settings $k $defaults[$k]
+  }
+}
+
 Set-Prop $settings 'catBreed' 'nienie'
 Set-Prop $settings 'renderMode' '2d'
 Set-Prop $settings 'shiftAnimation' $true
