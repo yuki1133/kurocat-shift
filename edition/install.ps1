@@ -79,14 +79,30 @@ $appData = Join-Path $env:APPDATA 'kuro-cat-pet'
 if (-not (Test-Path $appData)) { New-Item -ItemType Directory -Path $appData -Force | Out-Null }
 $catsPath = Join-Path $appData 'cats.json'
 
-$incoming = Get-Content (Join-Path $here 'cats.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+# PowerShell 的 ConvertTo-Json 直接把数组喂进去会产出 {"value":[...],"Count":N} 这种包装，
+# 所以这里逐个对象序列化再手工拼成数组，任何 PowerShell 版本结果都干净。
+function ConvertTo-JsonArrayText($items) {
+  $parts = @()
+  foreach ($it in @($items)) {
+    if ($null -eq $it) { continue }
+    $parts += ($it | ConvertTo-Json -Depth 12 -Compress)
+  }
+  return ('[' + ($parts -join ',') + ']')
+}
+
+$incoming = @(Get-Content (Join-Path $here 'cats.json') -Raw -Encoding UTF8 | ConvertFrom-Json | ForEach-Object { $_ })
 $existing = @()
 if (Test-Path $catsPath) {
   Copy-Item $catsPath "$catsPath.bak" -Force
-  Write-Ok "已备份原 cats.json 到 cats.json.bak"
+  Write-Ok '已备份原 cats.json 到 cats.json.bak'
   try {
     $raw = Get-Content $catsPath -Raw -Encoding UTF8
-    if ($raw.Trim()) { $existing = @($raw | ConvertFrom-Json) }
+    if ($raw.Trim()) {
+      # 只认真正带 id 的对象，历史上被写坏的 {"value":...,"Count":...} 外壳会被丢掉
+      $existing = @($raw | ConvertFrom-Json | ForEach-Object { $_ } | Where-Object {
+        $_ -and ($_.PSObject.Properties.Name -contains 'id') -and $_.id
+      })
+    }
   } catch {
     Write-Warn2 '原 cats.json 解析失败，将按新文件重建（备份仍在 cats.json.bak）'
   }
@@ -95,8 +111,24 @@ if (Test-Path $catsPath) {
 $incomingIds = @($incoming | ForEach-Object { $_.id })
 $kept = @($existing | Where-Object { $incomingIds -notcontains $_.id })
 $merged = @($kept) + @($incoming)
-$merged | ConvertTo-Json -Depth 12 | Set-Content $catsPath -Encoding UTF8
-Write-Ok ("当前自定义猫：{0}" -f (($merged | ForEach-Object { $_.name }) -join '、'))
+
+$jsonText = ConvertTo-JsonArrayText $merged
+# 必须无 BOM 写入：Rust 侧 serde_json 不会跳过 BOM，带 BOM 会让整个 cats.json 解析失败
+[System.IO.File]::WriteAllText($catsPath, $jsonText, (New-Object System.Text.UTF8Encoding($false)))
+
+# 写完自检：解析不出来或条目数不对就回滚，绝不把坏文件留在原地
+try {
+  $check = @(Get-Content $catsPath -Raw -Encoding UTF8 | ConvertFrom-Json | ForEach-Object { $_ })
+  if ($check.Count -lt $incoming.Count) { throw "只解析出 $($check.Count) 条" }
+  if (@($check | Where-Object { -not $_.id }).Count -gt 0) { throw '存在缺少 id 的条目' }
+  Write-Ok ("当前自定义猫：{0}" -f (($check | ForEach-Object { $_.name }) -join '、'))
+} catch {
+  Write-Warn2 "写入校验失败：$($_.Exception.Message)"
+  if (Test-Path "$catsPath.bak") {
+    Copy-Item "$catsPath.bak" $catsPath -Force
+    Write-Warn2 '已回滚到 cats.json.bak'
+  }
+}
 
 # ---------- 3. 设置当前猫 + 2D + 交接动画 ----------
 Write-Step '设置默认显示猫与交接动画'
@@ -118,7 +150,9 @@ Set-Prop $settings 'catBreed' 'nienie'
 Set-Prop $settings 'renderMode' '2d'
 Set-Prop $settings 'shiftAnimation' $true
 Set-Prop $settings 'shiftVoice' $true
-$settings | ConvertTo-Json -Depth 12 | Set-Content $settingsPath -Encoding UTF8
+$settingsJson = $settings | ConvertTo-Json -Depth 12
+# 同样必须无 BOM：带 BOM 时 Rust 侧解析失败，应用会整体回退到默认设置（猫变成经典小黑猫）
+[System.IO.File]::WriteAllText($settingsPath, $settingsJson, (New-Object System.Text.UTF8Encoding($false)))
 Write-Ok '默认猫 = 捏捏；渲染 = 2D；交接动画 + 换班叫声 = 开'
 
 # ---------- 4. 结束 ----------
