@@ -1,0 +1,64 @@
+name: build-windows
+
+on:
+  push:
+    branches: [main, master]
+    tags: ['v*']
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Install frontend deps
+        run: npm ci
+
+      - name: Type-check frontend
+        run: npx tsc --noEmit
+
+      - name: Build Tauri (NSIS installer)
+        run: npm run tauri build -- --bundles nsis
+        env:
+          # 未签名构建照样能装，只是会提示"未知发布者"
+          TAURI_SIGNING_PRIVATE_KEY: ''
+
+      - name: Collect installer
+        shell: pwsh
+        run: |
+          $out = "dist-installer"
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          Get-ChildItem "src-tauri/target/release/bundle/nsis/*.exe" | Copy-Item -Destination $out
+          Get-ChildItem $out | Format-Table Name,Length
+          # 配置向导和猫包一起打包，朋友拿到 exe 后再跑 install.bat 即可
+          Copy-Item edition/* $out -Recurse -Force
+          Compress-Archive -Path "$out/*" -DestinationPath "双猫轮班-KuroCat.zip" -Force
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: 双猫轮班-KuroCat
+          path: 双猫轮班-KuroCat.zip
+          retention-days: 30
+
+      - name: Upload to release (tags only)
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: 双猫轮班-KuroCat.zip
+          generate_release_notes: true

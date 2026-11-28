@@ -1,0 +1,12 @@
+{
+  "_comment": "二选一：桌面应用在跑时用 HTTP 模式；客户端只支持 stdio 时用下面的 kurocat-stdio。把 <你的用户名> 换成实际用户名。",
+  "mcpServers": {
+    "kurocat": {
+      "url": "http://127.0.0.1:27420/mcp"
+    },
+    "kurocat-stdio": {
+      "command": "C:\\Users\\<你的用户名>\\AppData\\Local\\KuroCat\\KuroCat.exe",
+      "args": ["--mcp"]
+    }
+  }
+}
