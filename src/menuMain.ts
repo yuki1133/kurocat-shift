@@ -43,6 +43,8 @@ interface AppSettings {
   headphoneMode?: 'auto' | 'on' | 'off';
   fpsCap?: number;
   language?: string;
+  shiftAnimation?: boolean;
+  shiftVoice?: boolean;
 }
 
 interface UpdateInfo {
@@ -260,6 +262,7 @@ function syncUI(): void {
   setToggleSwitch('sw-lock', settings.clickThroughLocked);
   setToggleSwitch('sw-sound', settings.soundEnabled);
   setToggleSwitch('sw-typing-sound', Boolean(settings.typingSoundEnabled));
+  setToggleSwitch('sw-shift', settings.shiftAnimation !== false);
   setToggleSwitch('sw-top', settings.alwaysOnTop);
   setToggleSwitch('sw-autostart', settings.autostart);
   setToggleSwitch('sw-mcp', settings.mcpEnabled);
@@ -711,6 +714,9 @@ async function bootstrap(): Promise<void> {
           break;
         case 'toggle-typing-sound':
           void applySettingsPatch({ typingSoundEnabled: !settings.typingSoundEnabled });
+          break;
+        case 'toggle-shift':
+          void applySettingsPatch({ shiftAnimation: !(settings.shiftAnimation !== false) });
           break;
         case 'toggle-top':
           void applySettingsPatch({ alwaysOnTop: !settings.alwaysOnTop });

@@ -10,6 +10,7 @@ import {
 import { catAudio } from './audio';
 import { resolveCustomSkin, type CatSkinConfig, type ResolvedSkin } from './catSkins';
 import { DaFeiYuRenderer, type DaFeiYuLayout } from './dafeiyuRenderer';
+import mianmianIdleUrl from './assets/mianmian/mianmian_idle.png';
 
 export const LOGICAL_W = 420;
 export const LOGICAL_H = 440;
@@ -237,6 +238,28 @@ const TAIL_CROSS_BLEND_RATE = 9;
 // cat walks off to the right, then the newcomer settles into the typing spot.
 // All of it runs inside the ordinary render loop, so DPR/scale/chroma handling is
 // inherited for free and the animation is just a different way of drawing layer 2-4.
+// ── 精灵猫（贴图管线）────────────────────────────────────────────────────────
+// 有些猫用 AI 生成的透明 PNG 当身体，质感直接来自图，代价是没有可动肢体：
+// 敲键盘时只有键帽和气泡动，猫本身只做呼吸起伏。
+const SPRITE_CAT_IMAGES: Record<string, string> = {
+  mianmian: mianmianIdleUrl,
+};
+const spriteImageCache = new Map<string, HTMLImageElement>();
+function getSpriteImage(id: string): HTMLImageElement | null {
+  const url = SPRITE_CAT_IMAGES[id];
+  if (!url) return null;
+  let img = spriteImageCache.get(url);
+  if (!img) {
+    img = new Image();
+    img.src = url;
+    spriteImageCache.set(url, img);
+  }
+  return img;
+}
+// 猫身高度 = 画布宽度 * 这个比例；底边压进键盘后面这个比例的高度
+const SPRITE_HEIGHT_RATIO = 0.62;
+const SPRITE_KB_OVERLAP = 0.06;
+
 export const HANDOVER_ENTER_X = -436;
 export const HANDOVER_EXIT_X = 436;
 export const HANDOVER_MEET_X = 62;
@@ -966,6 +989,20 @@ export class KuroCatEngine {
   }
 
   public setCatAppearance(breedId: string, skin?: CatSkinConfig | null): void {
+    const spriteImg = getSpriteImage(breedId);
+    if (spriteImg) {
+      if (this.catBreed === 'dafeiyu') this.dafeiyu.releaseSprites();
+      this.spriteCatId = breedId;
+      this.spriteImage = spriteImg;
+      this.catBreed = 'black';
+      this.customSkin = null;
+      this.activeCatId = breedId;
+      this.syncLayoutPositions();
+      this.wakeAction();
+      return;
+    }
+    this.spriteCatId = null;
+    this.spriteImage = null;
     if (breedId !== 'dafeiyu' && this.catBreed === 'dafeiyu') {
       this.dafeiyu.releaseSprites();
     }
@@ -990,6 +1027,8 @@ export class KuroCatEngine {
 
   // ── Shift handover (猫班交接) ──────────────────────────────────────────────
   public activeCatId = 'black';
+  private spriteCatId: string | null = null;
+  private spriteImage: HTMLImageElement | null = null;
   public handoverEnabled = true;
   public onHandoverCall: ((callout: string) => void) | null = null;
   public onHandoverEnd: ((catId: string) => void) | null = null;
@@ -1020,6 +1059,7 @@ export class KuroCatEngine {
    */
   public playHandover(target: HandoverTarget, opts?: HandoverOptions): boolean {
     if (this.handover || !this.handoverEnabled || this.privacyMode) return false;
+    if (this.spriteCatId) return false; // 贴图猫没有走位帧，直接换
     const to = this.resolveLook(target.id, target.skin);
     if (to.breed === 'dafeiyu' || this.catBreed === 'dafeiyu') return false;
     const from: { breed: CatBreed; skin: ResolvedSkin | null } = {
@@ -1111,6 +1151,23 @@ export class KuroCatEngine {
   private static smoothstep(p: number): number {
     const c = p <= 0 ? 0 : p >= 1 ? 1 : p;
     return c * c * (3 - 2 * c);
+  }
+
+  /** 把透明 PNG 猫身画在键盘后面，带一点呼吸起伏。 */
+  private drawSpriteCat(ctx: CanvasRenderingContext2D): void {
+    const img = this.spriteImage;
+    if (!img || !img.complete || img.naturalWidth === 0 || img.naturalHeight === 0) return;
+    const drawH = this.logicalW * SPRITE_HEIGHT_RATIO;
+    const drawW = drawH * (img.naturalWidth / img.naturalHeight);
+    const kbTop = this.kbCenterY - this.kbHeight * 0.5;
+    const bottomY = kbTop + drawH * SPRITE_KB_OVERLAP;
+    const breathe = 1 + Math.sin(this.elapsed * 2.1) * 0.005;
+    const bob = Math.sin(this.elapsed * 2.1) * 1.4;
+    ctx.save();
+    ctx.translate(this.kbCenterX, bottomY + bob);
+    ctx.scale(breathe, 2 - breathe);
+    ctx.drawImage(img, -drawW * 0.5, -drawH, drawW, drawH);
+    ctx.restore();
   }
 
   private drawHandoverCats(
@@ -3813,6 +3870,7 @@ export class KuroCatEngine {
         ctx.globalAlpha = Math.max(0, 1 - peekP * 1.35);
         ctx.translate(0, peekP * 54);
       }
+      if (this.spriteCatId) this.drawSpriteCat(ctx);
       this.drawMiniMouse(ctx);
       this.drawKeyboard(ctx);
       ctx.restore();
@@ -3832,6 +3890,16 @@ export class KuroCatEngine {
       this.drawHandoverCats(ctx, performance.now(), breath, purrShift);
       ctx.restore();
       if (peekP > 0.22) this.drawScreenEdgePeekPaws(ctx, peekP);
+      if (this.showKeyBubbles && !this.privacyMode && peekP < 0.4) {
+        this.drawKeyBubbles(ctx);
+        this.drawMouseBadges(ctx);
+      }
+      ctx.restore();
+      return;
+    }
+
+    if (this.spriteCatId) {
+      ctx.restore();
       if (this.showKeyBubbles && !this.privacyMode && peekP < 0.4) {
         this.drawKeyBubbles(ctx);
         this.drawMouseBadges(ctx);
