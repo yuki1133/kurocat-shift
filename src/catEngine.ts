@@ -12,6 +12,12 @@ import { resolveCustomSkin, type CatSkinConfig, type ResolvedSkin } from './catS
 import { DaFeiYuRenderer, type DaFeiYuLayout } from './dafeiyuRenderer';
 import mianmianIdleUrl from './assets/mianmian/mianmian_idle.png';
 import nienieIdleUrl from './assets/nienie/nienie_idle.png';
+import nienieBlinkUrl from './assets/nienie/nienie_blink.png';
+import nienieShyUrl from './assets/nienie/nienie_shy.png';
+import nienieHappyUrl from './assets/nienie/nienie_happy.png';
+import mianmianBlinkUrl from './assets/mianmian/mianmian_blink.png';
+import mianmianShyUrl from './assets/mianmian/mianmian_shy.png';
+import mianmianHappyUrl from './assets/mianmian/mianmian_happy.png';
 
 export const LOGICAL_W = 420;
 export const LOGICAL_H = 440;
@@ -242,14 +248,26 @@ const TAIL_CROSS_BLEND_RATE = 9;
 // ── 精灵猫（贴图管线）────────────────────────────────────────────────────────
 // 有些猫用 AI 生成的透明 PNG 当身体，质感直接来自图，代价是没有可动肢体：
 // 敲键盘时只有键帽和气泡动，猫本身只做呼吸起伏。
-const SPRITE_CAT_IMAGES: Record<string, string> = {
-  mianmian: mianmianIdleUrl,
-  nienie: nienieIdleUrl,
+export type SpriteFrame = 'idle' | 'blink' | 'shy' | 'happy';
+const SPRITE_CAT_FRAMES: Record<string, Record<SpriteFrame, string>> = {
+  mianmian: {
+    idle: mianmianIdleUrl,
+    blink: mianmianBlinkUrl,
+    shy: mianmianShyUrl,
+    happy: mianmianHappyUrl,
+  },
+  nienie: {
+    idle: nienieIdleUrl,
+    blink: nienieBlinkUrl,
+    shy: nienieShyUrl,
+    happy: nienieHappyUrl,
+  },
 };
 const spriteImageCache = new Map<string, HTMLImageElement>();
-function getSpriteImage(id: string): HTMLImageElement | null {
-  const url = SPRITE_CAT_IMAGES[id];
-  if (!url) return null;
+function getSpriteImage(id: string, frame: SpriteFrame = 'idle'): HTMLImageElement | null {
+  const frames = SPRITE_CAT_FRAMES[id];
+  if (!frames) return null;
+  const url = frames[frame] ?? frames.idle;
   let img = spriteImageCache.get(url);
   if (!img) {
     img = new Image();
@@ -257,6 +275,9 @@ function getSpriteImage(id: string): HTMLImageElement | null {
     spriteImageCache.set(url, img);
   }
   return img;
+}
+function hasSpriteCat(id: string): boolean {
+  return Boolean(SPRITE_CAT_FRAMES[id]);
 }
 // 猫身高度 = 画布宽度 * 这个比例；底边压进键盘后面这个比例的高度
 const SPRITE_HEIGHT_RATIO = 0.62;
@@ -803,6 +824,17 @@ export class KuroCatEngine {
   public onCatTapAtClientPoint(clientX: number, clientY: number): CatHitZone {
     const zone = this.hitTestCatZoneAtClientPoint(clientX, clientY);
     if (!zone || this.privacyMode) return zone;
+    if (this.spriteCatId) {
+      const nowMs = performance.now();
+      this.spriteHappyUntil = nowMs + 1600;
+      this.spriteTapTimes.push(nowMs);
+      while (this.spriteTapTimes.length && nowMs - this.spriteTapTimes[0] > 2000) this.spriteTapTimes.shift();
+      if (this.spriteTapTimes.length >= 4) {
+        this.spriteShyUntil = nowMs + 2200;
+        this.spriteTapTimes.length = 0;
+      }
+      this.wakeAction();
+    }
     if (zone === 'nose') {
       this.triggerBoopDemo();
     } else if (zone === 'tail') {
@@ -994,7 +1026,7 @@ export class KuroCatEngine {
   }
 
   public setCatAppearance(breedId: string, skin?: CatSkinConfig | null): void {
-    const spriteImg = getSpriteImage(breedId);
+    const spriteImg = hasSpriteCat(breedId) ? getSpriteImage(breedId, 'idle') : null;
     if (spriteImg) {
       if (this.catBreed === 'dafeiyu') this.dafeiyu.releaseSprites();
       this.spriteCatId = breedId;
@@ -1035,6 +1067,12 @@ export class KuroCatEngine {
   private spriteCatId: string | null = null;
   private spriteImage: HTMLImageElement | null = null;
   // 贴图猫没有可动肢体，爪子用代码补：左右各一只，按键时伸过去拍
+  // 表情帧状态：眨眼随机、点按开心、连点害羞
+  private spriteBlinkAt = -10000;
+  private spriteNextBlinkAt = 0;
+  private spriteHappyUntil = 0;
+  private spriteShyUntil = 0;
+  private spriteTapTimes: number[] = [];
   private spritePaws = [
     { x: 0, y: 0, tx: 0, ty: 0, homeX: 0, homeY: 0, squash: 0, at: 0, init: false, side: -1 as -1 | 1 },
     { x: 0, y: 0, tx: 0, ty: 0, homeX: 0, homeY: 0, squash: 0, at: 0, init: false, side: 1 as -1 | 1 },
@@ -1190,6 +1228,15 @@ export class KuroCatEngine {
     return c * c * (3 - 2 * c);
   }
 
+  /** 根据当前状态选一张表情帧。 */
+  private pickSpriteFrame(now: number): SpriteFrame {
+    if (this.privacyMode) return 'blink';
+    if (now < this.spriteHappyUntil) return 'happy';
+    if (now < this.spriteShyUntil) return 'shy';
+    if (now - this.spriteBlinkAt < 150) return 'blink';
+    return 'idle';
+  }
+
   /** 贴图猫图层：平时画一只，交接时画两只（旧的滑出、新的滑入）。 */
   private drawSpriteLayer(ctx: CanvasRenderingContext2D): void {
     const h = this.handover;
@@ -1291,6 +1338,30 @@ export class KuroCatEngine {
     }
   }
 
+  /** 开心帧时在头顶飘几颗爱心。 */
+  private drawSpriteHearts(ctx: CanvasRenderingContext2D): void {
+    const now = performance.now();
+    if (now >= this.spriteHappyUntil) return;
+    const drawH = this.logicalW * SPRITE_HEIGHT_RATIO;
+    const kbTop = this.kbCenterY - this.kbHeight * 0.5;
+    const headY = kbTop + drawH * SPRITE_KB_OVERLAP - drawH * 0.86;
+    ctx.save();
+    for (let i = 0; i < 3; i++) {
+      const phase = ((now / 1400) + i / 3) % 1;
+      const x = this.kbCenterX + (i - 1) * 26 + Math.sin(phase * Math.PI * 2 + i) * 5;
+      const y = headY + 10 - phase * 46;
+      const s = 5.2 * (1 - phase * 0.35);
+      ctx.globalAlpha = Math.min(1, (1 - phase) * 1.6);
+      ctx.fillStyle = '#f2788f';
+      ctx.beginPath();
+      ctx.moveTo(x, y + s * 0.55);
+      ctx.bezierCurveTo(x - s * 1.5, y - s * 0.55, x - s * 0.55, y - s * 1.45, x, y - s * 0.5);
+      ctx.bezierCurveTo(x + s * 0.55, y - s * 1.45, x + s * 1.5, y - s * 0.55, x, y + s * 0.55);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
   /** 画两只白爪子，叠在键盘上面。 */
   private drawSpritePaws(ctx: CanvasRenderingContext2D): void {
     for (const paw of this.spritePaws) {
@@ -1331,7 +1402,9 @@ export class KuroCatEngine {
 
   /** 把透明 PNG 猫身画在键盘后面，带一点呼吸起伏。 */
   private drawSpriteCat(ctx: CanvasRenderingContext2D): void {
-    const img = this.spriteImage;
+    const spriteId = this.spriteCatId;
+    const frameImg = spriteId ? getSpriteImage(spriteId, this.pickSpriteFrame(performance.now())) : null;
+    const img = frameImg ?? this.spriteImage;
     if (!img || !img.complete || img.naturalWidth === 0 || img.naturalHeight === 0) return;
     const drawH = this.logicalW * SPRITE_HEIGHT_RATIO;
     const drawW = drawH * (img.naturalWidth / img.naturalHeight);
@@ -3010,6 +3083,13 @@ export class KuroCatEngine {
   private update(dt: number, now: number): void {
     this.elapsed += dt;
     this.updateSpritePaws(dt, now);
+    if (this.spriteCatId) {
+      if (!this.spriteNextBlinkAt) this.spriteNextBlinkAt = now + 2500 + Math.random() * 2500;
+      if (now >= this.spriteNextBlinkAt) {
+        this.spriteBlinkAt = now;
+        this.spriteNextBlinkAt = now + 2800 + Math.random() * 3200;
+      }
+    }
 
     // Cross-platform lost-MouseUp safety fallback (Fixes #4 on macOS/Linux/web; Windows also reconciles via GetAsyncKeyState)
     const MOUSE_STUCK_FALLBACK_MS = 10_000;
@@ -4052,6 +4132,7 @@ export class KuroCatEngine {
       this.drawMiniMouse(ctx);
       this.drawKeyboard(ctx);
       if (this.spriteCatId) this.drawSpritePaws(ctx);
+      if (this.spriteCatId) this.drawSpriteHearts(ctx);
       ctx.restore();
     }
 
