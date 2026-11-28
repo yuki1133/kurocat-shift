@@ -23,14 +23,42 @@ Write-Host @'
 
 # ---------- 1. 找 KuroCat ----------
 Write-Step '查找 KuroCat 安装位置'
-$candidates = @(
+$candidates = New-Object System.Collections.ArrayList
+
+# 1) 正在运行的进程：最准（用户可能装在任意盘）
+Get-Process KuroCat -ErrorAction SilentlyContinue | ForEach-Object {
+  try { if ($_.Path) { [void]$candidates.Add($_.Path) } } catch { }
+}
+
+# 2) 卸载注册表项：覆盖自定义安装目录（例如装在 F:\KuroCat）
+foreach ($hive in @(
+  'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
+  'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
+  'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
+)) {
+  Get-ItemProperty $hive -ErrorAction SilentlyContinue |
+    Where-Object { $_.DisplayName -like '*KuroCat*' } |
+    ForEach-Object {
+      foreach ($raw in @($_.DisplayIcon, $_.InstallLocation)) {
+        if (-not $raw) { continue }
+        $clean = ([string]$raw).Trim().Trim('"').Trim()
+        if (-not $clean) { continue }
+        if ($clean -match '(?i)\.exe$') { [void]$candidates.Add($clean) }
+        else { [void]$candidates.Add((Join-Path $clean 'KuroCat.exe')) }
+      }
+    }
+}
+
+# 3) 常见默认安装位置兜底
+foreach ($p in @(
   (Join-Path $env:LOCALAPPDATA 'KuroCat\KuroCat.exe'),
   (Join-Path $env:LOCALAPPDATA 'Programs\KuroCat\KuroCat.exe'),
-  (Join-Path $env:ProgramFiles 'KuroCat\KuroCat.exe'),
-  (Join-Path ${env:ProgramFiles(x86)} 'KuroCat\KuroCat.exe')
-) | Where-Object { $_ -and (Test-Path $_) }
+  (Join-Path $env:ProgramFiles 'KuroCat\KuroCat.exe')
+)) { if ($p) { [void]$candidates.Add($p) } }
 
-if (@($candidates).Count -eq 0) {
+$found = @($candidates | Where-Object { $_ -and (Test-Path $_) } | Select-Object -Unique)
+
+if ($found.Count -eq 0) {
   Write-Warn2 '没找到已安装的 KuroCat。'
   Write-Host @'
 
@@ -42,7 +70,7 @@ if (@($candidates).Count -eq 0) {
   exit 1
 }
 
-$exe = @($candidates)[0]
+$exe = $found[0]
 Write-Ok "已安装：$exe"
 
 # ---------- 2. 合并猫配置 ----------
