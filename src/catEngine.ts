@@ -1034,6 +1034,11 @@ export class KuroCatEngine {
   public activeCatId = 'black';
   private spriteCatId: string | null = null;
   private spriteImage: HTMLImageElement | null = null;
+  // 贴图猫没有可动肢体，爪子用代码补：左右各一只，按键时伸过去拍
+  private spritePaws = [
+    { x: 0, y: 0, tx: 0, ty: 0, homeX: 0, homeY: 0, squash: 0, at: 0, init: false, side: -1 as -1 | 1 },
+    { x: 0, y: 0, tx: 0, ty: 0, homeX: 0, homeY: 0, squash: 0, at: 0, init: false, side: 1 as -1 | 1 },
+  ];
   public handoverEnabled = true;
   public onHandoverCall: ((callout: string) => void) | null = null;
   public onHandoverEnd: ((catId: string) => void) | null = null;
@@ -1246,6 +1251,82 @@ export class KuroCatEngine {
     ctx.scale(breathe, 2 - breathe);
     ctx.drawImage(img, -drawW * 0.5, -drawH, drawW, drawH);
     ctx.restore();
+  }
+
+  private spritePawHome(p: { x: number; y: number; homeX: number; homeY: number; init: boolean; side: -1 | 1 }): void {
+    p.homeX = this.kbCenterX + p.side * this.kbWidth * 0.20;
+    p.homeY = this.kbCenterY - this.kbHeight * 0.30;
+    if (!p.init) {
+      p.x = p.homeX;
+      p.y = p.homeY;
+      p.init = true;
+    }
+  }
+
+  /** 按键时让离键最近的那只爪子拍下去。 */
+  private kickSpritePaw(keyX: number, keyY: number, now: number): void {
+    const left = this.spritePaws[0];
+    const right = this.spritePaws[1];
+    this.spritePawHome(left);
+    this.spritePawHome(right);
+    const paw = keyX < this.kbCenterX ? left : right;
+    paw.tx = Math.max(this.kbCenterX - this.kbWidth * 0.42, Math.min(this.kbCenterX + this.kbWidth * 0.42, keyX));
+    paw.ty = Math.max(this.kbCenterY - this.kbHeight * 0.55, keyY - 3);
+    paw.at = now;
+    paw.squash = 1;
+    this.wakeAction();
+  }
+
+  private updateSpritePaws(dt: number, now: number): void {
+    if (!this.spriteCatId) return;
+    const k = Math.min(1, dt * 16);
+    for (const paw of this.spritePaws) {
+      this.spritePawHome(paw);
+      const resting = now - paw.at > 190;
+      const tx = resting ? paw.homeX : paw.tx;
+      const ty = resting ? paw.homeY : paw.ty;
+      paw.x += (tx - paw.x) * k;
+      paw.y += (ty - paw.y) * k;
+      if (paw.squash > 0) paw.squash = Math.max(0, paw.squash - dt * 5.5);
+    }
+  }
+
+  /** 画两只白爪子，叠在键盘上面。 */
+  private drawSpritePaws(ctx: CanvasRenderingContext2D): void {
+    for (const paw of this.spritePaws) {
+      if (!paw.init) continue;
+      const squash = 1 - paw.squash * 0.22;
+      const rx = 11.5;
+      const ry = 8.6 * squash;
+      ctx.save();
+      ctx.translate(paw.x, paw.y);
+      // 投影
+      ctx.beginPath();
+      ctx.ellipse(0, 3.2, rx * 0.92, ry * 0.75, 0, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(58, 46, 40, 0.20)';
+      ctx.fill();
+      // 爪垫
+      ctx.beginPath();
+      ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+      const grad = ctx.createLinearGradient(0, -ry, 0, ry);
+      grad.addColorStop(0, '#fdfaf6');
+      grad.addColorStop(1, '#e8ded4');
+      ctx.fillStyle = grad;
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(104, 88, 76, 0.38)';
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+      // 三个脚趾缝
+      ctx.strokeStyle = 'rgba(120, 104, 92, 0.35)';
+      ctx.lineWidth = 0.9;
+      for (const dx of [-4.6, 0, 4.6]) {
+        ctx.beginPath();
+        ctx.moveTo(dx, -ry * 0.15);
+        ctx.lineTo(dx, -ry * 0.78);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
   }
 
   /** 把透明 PNG 猫身画在键盘后面，带一点呼吸起伏。 */
@@ -2338,6 +2419,7 @@ export class KuroCatEngine {
     const activelyMousing =
       this.mouseLeftDown || this.mouseRightDown || now - this.lastMouseMoveAt < 320;
     const rawKeyPt = this.getKeyWorldCenter(spec);
+    if (this.spriteCatId) this.kickSpritePaw(rawKeyPt.x, rawKeyPt.y, now);
     const useTail = this.shouldUseTailForKey(spec, rawKeyPt, activelyMousing, prevAnyKeyAt, now);
 
     if (this.catBreed === 'dafeiyu') {
@@ -2927,6 +3009,7 @@ export class KuroCatEngine {
 
   private update(dt: number, now: number): void {
     this.elapsed += dt;
+    this.updateSpritePaws(dt, now);
 
     // Cross-platform lost-MouseUp safety fallback (Fixes #4 on macOS/Linux/web; Windows also reconciles via GetAsyncKeyState)
     const MOUSE_STUCK_FALLBACK_MS = 10_000;
@@ -3968,6 +4051,7 @@ export class KuroCatEngine {
       if (this.spriteCatId || (this.handover && this.handover.toSprite)) this.drawSpriteLayer(ctx);
       this.drawMiniMouse(ctx);
       this.drawKeyboard(ctx);
+      if (this.spriteCatId) this.drawSpritePaws(ctx);
       ctx.restore();
     }
 
