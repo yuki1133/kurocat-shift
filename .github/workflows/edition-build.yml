@@ -50,18 +50,18 @@ jobs:
           Get-ChildItem $out | Format-Table Name,Length
           # 配置向导和猫包一起打包，朋友拿到 exe 后再跑 install.bat 即可
           Copy-Item edition/* $out -Recurse -Force
-          Compress-Archive -Path "$out/*" -DestinationPath "双猫轮班-KuroCat.zip" -Force
+          Compress-Archive -Path "$out/*" -DestinationPath "kurocat-shift-edition.zip" -Force
 
       - name: Upload installer
         uses: actions/upload-artifact@v4
         with:
-          name: 双猫轮班-KuroCat
-          path: 双猫轮班-KuroCat.zip
+          name: kurocat-shift-edition
+          path: kurocat-shift-edition.zip
           retention-days: 30
 
       - name: Upload to release (tags only)
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
-          files: 双猫轮班-KuroCat.zip
+          files: kurocat-shift-edition.zip
           generate_release_notes: true

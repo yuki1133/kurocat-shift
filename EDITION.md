@@ -35,7 +35,7 @@
 ### 用 GitHub Actions（推荐，免本地环境）
 
 1. 把本目录推到自己的 GitHub 仓库（`main` 分支）。
-2. Actions 会自动跑 `build-windows`，产出 `双猫轮班-KuroCat.zip`（安装包 + edition 配置脚本）。
+2. Actions 会自动跑 `build-windows`，产出 `kurocat-shift-edition.zip`（安装包 + edition 配置脚本）。
 3. 在 Actions 的 Artifacts 里下载；打 `v*` tag 则会自动发 Release。
 
 ### 本地编译

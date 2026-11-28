@@ -1,4 +1,4 @@
-# 双猫轮班版 · 一键配置脚本（不需要管理员权限）
+﻿# 双猫轮班版 · 一键配置脚本（不需要管理员权限）
 #
 # 干三件事：
 #   1. 把「捏捏」「面面」两只猫的配置合并进 KuroCat 的自定义猫列表（不会覆盖你已有的猫）
@@ -113,5 +113,5 @@ if ($answer -ne 'n' -and $answer -ne 'N') {
   Start-Process $exe
   Write-Ok '已启动'
 }
-Write-Host '`n完成。' -ForegroundColor Green
+Write-Host "`n完成。" -ForegroundColor Green
 Read-Host '按回车关闭'
