@@ -30,7 +30,7 @@ $candidates = @(
   (Join-Path ${env:ProgramFiles(x86)} 'KuroCat\KuroCat.exe')
 ) | Where-Object { $_ -and (Test-Path $_) }
 
-if ($candidates.Count -eq 0) {
+if (@($candidates).Count -eq 0) {
   Write-Warn2 '没找到已安装的 KuroCat。'
   Write-Host @'
 
@@ -42,7 +42,7 @@ if ($candidates.Count -eq 0) {
   exit 1
 }
 
-$exe = $candidates[0]
+$exe = @($candidates)[0]
 Write-Ok "已安装：$exe"
 
 # ---------- 2. 合并猫配置 ----------
