@@ -1338,6 +1338,70 @@ export class KuroCatEngine {
     }
   }
 
+  /**
+   * 贴边偷看：猫身大部分留在屏幕外，只让脑袋探进来，两只爪子攀住边缘。
+   */
+  private drawSpriteEdgePeek(ctx: CanvasRenderingContext2D, peekP: number): void {
+    const spriteId = this.spriteCatId;
+    if (!spriteId) return;
+    const img = getSpriteImage(spriteId, this.pickSpriteFrame(performance.now())) ?? this.spriteImage;
+    if (!img || !img.complete || img.naturalWidth === 0) return;
+
+    const edge = this.peekVisualEdge;
+
+    const drawH = this.logicalW * SPRITE_HEIGHT_RATIO;
+    const drawW = drawH * (img.naturalWidth / img.naturalHeight);
+    const kbTop = this.kbCenterY - this.kbHeight * 0.5;
+    const bottomY = kbTop + drawH * SPRITE_KB_OVERLAP;
+    const isLeft = edge === 'left';
+    const centerX = (isLeft ? 0 : this.logicalW) + (isLeft ? -1 : 1) * drawW * 0.30;
+    const breathe = 1 + Math.sin(this.elapsed * 2.1) * 0.006;
+
+    ctx.save();
+    ctx.translate(centerX, bottomY);
+    ctx.scale(breathe, 2 - breathe);
+    ctx.drawImage(img, -drawW * 0.5, -drawH, drawW, drawH);
+    ctx.restore();
+
+    const edgeX = isLeft ? 0 : this.logicalW;
+    const inward = isLeft ? 1 : -1;
+    const grip = Math.min(1, Math.max(0, (peekP - 0.62) / 0.3));
+    const paws: Array<[number, number]> = [
+      [kbTop + drawH * 0.22, 1],
+      [kbTop + drawH * 0.40, 0.86],
+    ];
+    for (const [py, k] of paws) {
+      const cx = edgeX + inward * (14 * k + 4);
+      const rx = 12.5 * k;
+      const ry = 9.5 * k;
+      ctx.save();
+      ctx.translate(cx, py + (1 - grip) * 10);
+      ctx.beginPath();
+      ctx.ellipse(0, 2.6, rx * 0.9, ry * 0.7, 0, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(58, 46, 40, 0.18)';
+      ctx.fill();
+      ctx.beginPath();
+      ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+      const grad = ctx.createLinearGradient(0, -ry, 0, ry);
+      grad.addColorStop(0, '#fdfaf6');
+      grad.addColorStop(1, '#e8ded4');
+      ctx.fillStyle = grad;
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(104, 88, 76, 0.38)';
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(120, 104, 92, 0.32)';
+      ctx.lineWidth = 0.9;
+      for (const dx of [-4.2, 0, 4.2]) {
+        ctx.beginPath();
+        ctx.moveTo(dx * k, -ry * 0.15);
+        ctx.lineTo(dx * k, -ry * 0.72);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+  }
+
   /** 开心帧时在头顶飘几颗爱心。 */
   private drawSpriteHearts(ctx: CanvasRenderingContext2D): void {
     const now = performance.now();
@@ -4128,7 +4192,10 @@ export class KuroCatEngine {
         ctx.globalAlpha = Math.max(0, 1 - peekP * 1.35);
         ctx.translate(0, peekP * 54);
       }
-      if (this.spriteCatId || (this.handover && this.handover.toSprite)) this.drawSpriteLayer(ctx);
+      if (this.spriteCatId || (this.handover && this.handover.toSprite)) {
+        if (this.spriteCatId && peekP >= 0.62) this.drawSpriteEdgePeek(ctx, peekP);
+        else this.drawSpriteLayer(ctx);
+      }
       this.drawMiniMouse(ctx);
       this.drawKeyboard(ctx);
       if (this.spriteCatId) this.drawSpritePaws(ctx);
