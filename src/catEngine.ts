@@ -11,6 +11,7 @@ import { catAudio } from './audio';
 import { resolveCustomSkin, type CatSkinConfig, type ResolvedSkin } from './catSkins';
 import { DaFeiYuRenderer, type DaFeiYuLayout } from './dafeiyuRenderer';
 import mianmianIdleUrl from './assets/mianmian/mianmian_idle.png';
+import nienieIdleUrl from './assets/nienie/nienie_idle.png';
 
 export const LOGICAL_W = 420;
 export const LOGICAL_H = 440;
@@ -243,6 +244,7 @@ const TAIL_CROSS_BLEND_RATE = 9;
 // 敲键盘时只有键帽和气泡动，猫本身只做呼吸起伏。
 const SPRITE_CAT_IMAGES: Record<string, string> = {
   mianmian: mianmianIdleUrl,
+  nienie: nienieIdleUrl,
 };
 const spriteImageCache = new Map<string, HTMLImageElement>();
 function getSpriteImage(id: string): HTMLImageElement | null {
@@ -291,6 +293,9 @@ interface HandoverState {
   leaveMs: number;
   settleMs: number;
   called: boolean;
+  /** 贴图猫之间的交接用这两张图；参数猫为 null */
+  fromSprite: HTMLImageElement | null;
+  toSprite: HTMLImageElement | null;
 }
 
 export class KuroCatEngine {
@@ -1059,7 +1064,30 @@ export class KuroCatEngine {
    */
   public playHandover(target: HandoverTarget, opts?: HandoverOptions): boolean {
     if (this.handover || !this.handoverEnabled || this.privacyMode) return false;
-    if (this.spriteCatId) return false; // 贴图猫没有走位帧，直接换
+    const toSprite = getSpriteImage(target.id);
+    const fromSprite = this.spriteImage;
+    if (toSprite || fromSprite) {
+      // 贴图猫没有可动肢体，交接只能整张图位移；两只都必须是贴图猫才播
+      if (!toSprite || !fromSprite) return false;
+      this.handover = {
+        fromBreed: 'black',
+        fromSkin: null,
+        toBreed: 'black',
+        toSkin: null,
+        toId: target.id,
+        callout: target.callout ?? '',
+        startedAt: performance.now(),
+        walkInMs: opts?.walkInMs ?? 1150,
+        standoffMs: opts?.standoffMs ?? 1400,
+        leaveMs: opts?.leaveMs ?? 820,
+        settleMs: opts?.settleMs ?? 420,
+        called: false,
+        fromSprite,
+        toSprite,
+      };
+      this.wakeAction();
+      return true;
+    }
     const to = this.resolveLook(target.id, target.skin);
     if (to.breed === 'dafeiyu' || this.catBreed === 'dafeiyu') return false;
     const from: { breed: CatBreed; skin: ResolvedSkin | null } = {
@@ -1079,6 +1107,8 @@ export class KuroCatEngine {
       leaveMs: opts?.leaveMs ?? 820,
       settleMs: opts?.settleMs ?? 420,
       called: false,
+      fromSprite: null,
+      toSprite: null,
     };
     this.wakeAction();
     return true;
@@ -1102,6 +1132,8 @@ export class KuroCatEngine {
     this.handover = null;
     this.catBreed = h.toBreed;
     this.customSkin = h.toSkin;
+    this.spriteCatId = h.toSprite ? h.toId : null;
+    this.spriteImage = h.toSprite;
     this.activeCatId = h.toId;
     this.syncLayoutPositions();
     this.wakeAction();
@@ -1151,6 +1183,69 @@ export class KuroCatEngine {
   private static smoothstep(p: number): number {
     const c = p <= 0 ? 0 : p >= 1 ? 1 : p;
     return c * c * (3 - 2 * c);
+  }
+
+  /** 贴图猫图层：平时画一只，交接时画两只（旧的滑出、新的滑入）。 */
+  private drawSpriteLayer(ctx: CanvasRenderingContext2D): void {
+    const h = this.handover;
+    if (!h || !h.toSprite || !h.fromSprite) {
+      this.drawSpriteCat(ctx);
+      return;
+    }
+    const now = performance.now();
+    const t = now - h.startedAt;
+    const walkEnd = h.walkInMs;
+    const standEnd = walkEnd + h.standoffMs;
+    const leaveEnd = standEnd + h.leaveMs;
+    const settleEnd = leaveEnd + h.settleMs;
+    const ease = (p: number) => (p <= 0 ? 0 : p >= 1 ? 1 : 1 - Math.pow(1 - p, 3));
+    const off = 150;
+
+    let xFrom = 0, aFrom = 1, xTo = -off * 2, aTo = 1;
+    if (t < walkEnd) {
+      const p = ease(t / walkEnd);
+      xTo = -off * 2 + (off + off) * p;
+    } else if (t < standEnd) {
+      const p = (t - walkEnd) / h.standoffMs;
+      const push = Math.sin(p * Math.PI * 4) * 4;
+      xTo = off + push;
+      xFrom = -push;
+      if (!h.called) {
+        h.called = true;
+        this.onHandoverCall?.(h.callout);
+      }
+    } else if (t < leaveEnd) {
+      const p = ease((t - standEnd) / h.leaveMs);
+      xFrom = (1 - p) * 0 + p * off * 2;
+      aFrom = 1 - Math.max(0, (p - 0.6) / 0.4);
+      xTo = off * (1 - Math.min(1, p * 1.2));
+    } else if (t < settleEnd) {
+      xFrom = off * 2;
+      aFrom = 0;
+      xTo = 0;
+    } else {
+      this.finishHandover();
+      return;
+    }
+
+    if (aFrom > 0.02) this.drawSpriteImage(ctx, h.fromSprite, xFrom, aFrom);
+    if (aTo > 0.02) this.drawSpriteImage(ctx, h.toSprite, xTo, aTo);
+  }
+
+  private drawSpriteImage(ctx: CanvasRenderingContext2D, img: HTMLImageElement, dx: number, alpha: number): void {
+    if (!img.complete || img.naturalWidth === 0 || img.naturalHeight === 0) return;
+    const drawH = this.logicalW * SPRITE_HEIGHT_RATIO;
+    const drawW = drawH * (img.naturalWidth / img.naturalHeight);
+    const kbTop = this.kbCenterY - this.kbHeight * 0.5;
+    const bottomY = kbTop + drawH * SPRITE_KB_OVERLAP;
+    const breathe = 1 + Math.sin(this.elapsed * 2.1) * 0.005;
+    const bob = Math.sin(this.elapsed * 2.1) * 1.2;
+    ctx.save();
+    ctx.globalAlpha *= alpha;
+    ctx.translate(this.kbCenterX + dx, bottomY + bob);
+    ctx.scale(breathe, 2 - breathe);
+    ctx.drawImage(img, -drawW * 0.5, -drawH, drawW, drawH);
+    ctx.restore();
   }
 
   /** 把透明 PNG 猫身画在键盘后面，带一点呼吸起伏。 */
@@ -3870,7 +3965,7 @@ export class KuroCatEngine {
         ctx.globalAlpha = Math.max(0, 1 - peekP * 1.35);
         ctx.translate(0, peekP * 54);
       }
-      if (this.spriteCatId) this.drawSpriteCat(ctx);
+      if (this.spriteCatId || (this.handover && this.handover.toSprite)) this.drawSpriteLayer(ctx);
       this.drawMiniMouse(ctx);
       this.drawKeyboard(ctx);
       ctx.restore();
@@ -3886,7 +3981,7 @@ export class KuroCatEngine {
     }
 
     // Layer 2-4: Either the ordinary single cat, or the two-cat shift handover dance.
-    if (this.handover) {
+    if (this.handover && !this.handover.toSprite) {
       this.drawHandoverCats(ctx, performance.now(), breath, purrShift);
       ctx.restore();
       if (peekP > 0.22) this.drawScreenEdgePeekPaws(ctx, peekP);
