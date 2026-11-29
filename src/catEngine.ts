@@ -18,6 +18,8 @@ import nienieShyUrl from './assets/nienie/nienie_shy.png';
 import nienieHappyUrl from './assets/nienie/nienie_happy.png';
 import nienieEye0Url from './assets/nienie/nienie_eye0.png';
 import nienieEye1Url from './assets/nienie/nienie_eye1.png';
+import nienieTapLUrl from './assets/nienie/nienie_tapL.png';
+import nienieTapRUrl from './assets/nienie/nienie_tapR.png';
 import mianmianEye0Url from './assets/mianmian/mianmian_eye0.png';
 import mianmianEye1Url from './assets/mianmian/mianmian_eye1.png';
 import mianmianBlinkUrl from './assets/mianmian/mianmian_blink.png';
@@ -268,6 +270,8 @@ const SPRITE_CAT_FRAMES: Record<string, SpriteFrameSet> = {
     blink: nienieBlinkUrl,
     shy: nienieShyUrl,
     happy: nienieHappyUrl,
+    tapL: nienieTapLUrl,
+    tapR: nienieTapRUrl,
   },
 };
 // 从 idle 帧抠下来的“真眼睛”贴片：贴在 blink 帧（闭眼、毛完整）上，移动贴片 = 眼睛在动
@@ -1072,7 +1076,7 @@ export class KuroCatEngine {
       if (this.catBreed === 'dafeiyu') this.dafeiyu.releaseSprites();
       this.spriteCatId = breedId;
       this.spriteImage = spriteImg;
-      for (const fr of ['idle', 'blink', 'shy', 'happy'] as SpriteFrame[]) getSpriteImage(breedId, fr);
+      for (const fr of ['idle', 'blink', 'shy', 'happy', 'tapL', 'tapR'] as SpriteFrame[]) getSpriteImage(breedId, fr);
       this.catBreed = 'black';
       this.customSkin = null;
       this.activeCatId = breedId;
