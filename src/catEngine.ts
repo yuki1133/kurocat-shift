@@ -263,7 +263,17 @@ const SPRITE_CAT_FRAMES: Record<string, Record<SpriteFrame, string>> = {
     happy: nienieHappyUrl,
   },
 };
-const spriteImageCache = new Map<string, HTMLImageElement>();
+// 每只猫眼睛在 idle 帧里的相对位置（x/y 为占宽高比例，r 为虹膜半径占宽比例）
+const SPRITE_EYES: Record<string, Array<{ x: number; y: number; r: number }>> = {
+  nienie: [
+    { x: 0.290, y: 0.212, r: 0.0290 },
+    { x: 0.438, y: 0.219, r: 0.0290 },
+  ],
+  mianmian: [
+    { x: 0.488, y: 0.231, r: 0.0310 },
+    { x: 0.634, y: 0.228, r: 0.0310 },
+  ],
+};const spriteImageCache = new Map<string, HTMLImageElement>();
 function getSpriteImage(id: string, frame: SpriteFrame = 'idle'): HTMLImageElement | null {
   const frames = SPRITE_CAT_FRAMES[id];
   if (!frames) return null;
@@ -1267,16 +1277,16 @@ export class KuroCatEngine {
     const standEnd = walkEnd + h.standoffMs;
     const leaveEnd = standEnd + h.leaveMs;
     const settleEnd = leaveEnd + h.settleMs;
-    const ease = (p: number) => (p <= 0 ? 0 : p >= 1 ? 1 : 1 - Math.pow(1 - p, 3));
+    const ease = (q: number) => (q <= 0 ? 0 : q >= 1 ? 1 : 1 - Math.pow(1 - q, 3));
     const off = 150;
 
     let xFrom = 0, aFrom = 1, xTo = -off * 2, aTo = 1;
     if (t < walkEnd) {
-      const p = ease(t / walkEnd);
-      xTo = -off * 2 + (off + off) * p;
+      const q = ease(t / walkEnd);
+      xTo = -off * 2 + (off + off) * q;
     } else if (t < standEnd) {
-      const p = (t - walkEnd) / h.standoffMs;
-      const push = Math.sin(p * Math.PI * 4) * 4;
+      const q = (t - walkEnd) / h.standoffMs;
+      const push = Math.sin(q * Math.PI * 4) * 4;
       xTo = off + push;
       xFrom = -push;
       if (!h.called) {
@@ -1284,10 +1294,10 @@ export class KuroCatEngine {
         this.onHandoverCall?.(h.callout);
       }
     } else if (t < leaveEnd) {
-      const p = ease((t - standEnd) / h.leaveMs);
-      xFrom = (1 - p) * 0 + p * off * 2;
-      aFrom = 1 - Math.max(0, (p - 0.6) / 0.4);
-      xTo = off * (1 - Math.min(1, p * 1.2));
+      const q = ease((t - standEnd) / h.leaveMs);
+      xFrom = q * off * 2;
+      aFrom = 1 - Math.max(0, (q - 0.6) / 0.4);
+      xTo = off * (1 - Math.min(1, q * 1.2));
     } else if (t < settleEnd) {
       xFrom = off * 2;
       aFrom = 0;
@@ -1317,9 +1327,149 @@ export class KuroCatEngine {
     ctx.restore();
   }
 
+  private spriteMetrics(img: HTMLImageElement): { drawW: number; drawH: number; bottomY: number; left: number; top: number } {
+    const drawH = this.logicalW * SPRITE_HEIGHT_RATIO;
+    const drawW = drawH * (img.naturalWidth / img.naturalHeight);
+    const kbTop = this.kbCenterY - this.kbHeight * 0.5;
+    const bottomY = kbTop + drawH * SPRITE_KB_OVERLAP;
+    return { drawW, drawH, bottomY, left: this.kbCenterX - drawW * 0.5, top: bottomY - drawH };
+  }
+
+  /** 单个贴图猫（含代码眼球）。 */
+  private drawSpriteBody(ctx: CanvasRenderingContext2D, now: number, _peekP: number): void {
+    const spriteId = this.spriteCatId;
+    if (!spriteId) return;
+    const frame = this.pickSpriteFrame(now);
+    let img = getSpriteImage(spriteId, frame);
+    // 帧还没解码完就退回 idle，绝不让猫凭空消失
+    if (!img || !img.complete || img.naturalWidth === 0) img = getSpriteImage(spriteId, 'idle');
+    if (!img || !img.complete || img.naturalWidth === 0) return;
+
+    const m = this.spriteMetrics(img);
+    const breathe = 1 + Math.sin(this.elapsed * 2.1) * 0.005;
+    const bob = Math.sin(this.elapsed * 2.1) * 1.4;
+    ctx.save();
+    ctx.translate(this.kbCenterX, m.bottomY + bob);
+    ctx.scale(breathe, 2 - breathe);
+    ctx.drawImage(img, -m.drawW * 0.5, -m.drawH, m.drawW, m.drawH);
+    ctx.restore();
+
+    if (frame === 'idle') this.drawSpriteEyes(ctx, m, bob);
+  }
+
+  /** 代码眼球：盖住画死的眼睛，瞳孔朝光标方向偏移。 */
+  private drawSpriteEyes(
+    ctx: CanvasRenderingContext2D,
+    m: { drawW: number; drawH: number; bottomY: number; left: number; top: number },
+    bob: number,
+  ): void {
+    const spriteId = this.spriteCatId;
+    if (!spriteId) return;
+    const eyes = SPRITE_EYES[spriteId];
+    if (!eyes) return;
+
+    // 光标方向（-1..1），没有光标时朝正前
+    const gx = Math.max(-1, Math.min(1, (this.lastMouseNX - 0.5) * 2.2));
+    const gy = Math.max(-1, Math.min(1, (this.lastMouseNY - 0.5) * 1.6));
+
+    for (const e of eyes) {
+      const cx = m.left + e.x * m.drawW + Math.sin(this.elapsed * 0.9 + e.x * 6) * 0.6;
+      const cy = m.top + e.y * m.drawH + bob;
+      const r = e.r * m.drawW;
+      const R = r * 1.08;
+
+      ctx.save();
+      const grad = ctx.createRadialGradient(cx, cy - r * 0.25, r * 0.15, cx, cy, R);
+      grad.addColorStop(0, '#f7db92');
+      grad.addColorStop(0.55, '#e2a94a');
+      grad.addColorStop(1, '#b8791f');
+      ctx.beginPath();
+      ctx.arc(cx, cy, R, 0, Math.PI * 2);
+      ctx.fillStyle = grad;
+      ctx.fill();
+
+      // 瞳孔
+      const pr = r * 0.46;
+      const px = cx + gx * r * 0.36;
+      const py = cy + gy * r * 0.30;
+      ctx.beginPath();
+      ctx.arc(px, py, pr, 0, Math.PI * 2);
+      ctx.fillStyle = '#16120f';
+      ctx.fill();
+
+      // 高光
+      ctx.beginPath();
+      ctx.arc(px - pr * 0.42, py - pr * 0.5, pr * 0.34, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(255,255,255,0.92)';
+      ctx.fill();
+
+      // 上眼睑阴影
+      ctx.beginPath();
+      ctx.arc(cx, cy, R, Math.PI * 1.08, Math.PI * 1.92);
+      ctx.strokeStyle = 'rgba(64,52,42,0.55)';
+      ctx.lineWidth = Math.max(1.2, r * 0.16);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  /** 两只爪子 + 连着身体的前肢，按键时伸过去拍。 */
+  private drawSpritePaws(ctx: CanvasRenderingContext2D): void {
+    const bodyBottom = this.kbCenterY - this.kbHeight * 0.5 + this.logicalW * SPRITE_HEIGHT_RATIO * SPRITE_KB_OVERLAP;
+    for (const paw of this.spritePaws) {
+      if (!paw.init) continue;
+      const shoulderX = this.kbCenterX + paw.side * this.kbWidth * 0.16;
+      const shoulderY = bodyBottom - 58;
+      const lift = paw.squash * 4;
+
+      ctx.save();
+      // 前肢：从身体下沿伸到爪子，带一点弧度
+      ctx.beginPath();
+      ctx.moveTo(shoulderX, shoulderY);
+      const midX = (shoulderX + paw.x) * 0.5 + paw.side * 4;
+      const midY = (shoulderY + paw.y) * 0.5 - lift;
+      ctx.quadraticCurveTo(midX, midY, paw.x, paw.y - 2);
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = '#e9e2d8';
+      ctx.lineWidth = 12;
+      ctx.stroke();
+      ctx.strokeStyle = '#cdc4b8';
+      ctx.lineWidth = 8.5;
+      ctx.stroke();
+
+      // 爪垫
+      const squash = 1 - paw.squash * 0.2;
+      const rx = 12.5;
+      const ry = 9.5 * squash;
+      ctx.beginPath();
+      ctx.ellipse(paw.x, paw.y + 3, rx * 0.9, ry * 0.7, 0, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(58, 46, 40, 0.18)';
+      ctx.fill();
+      const grad = ctx.createLinearGradient(paw.x, paw.y - ry, paw.x, paw.y + ry);
+      grad.addColorStop(0, '#fdfaf6');
+      grad.addColorStop(1, '#e6dcd2');
+      ctx.beginPath();
+      ctx.ellipse(paw.x, paw.y, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fillStyle = grad;
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(104, 88, 76, 0.42)';
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(120, 104, 92, 0.35)';
+      ctx.lineWidth = 0.9;
+      for (const dx of [-4.6, 0, 4.6]) {
+        ctx.beginPath();
+        ctx.moveTo(paw.x + dx, paw.y - ry * 0.15);
+        ctx.lineTo(paw.x + dx, paw.y - ry * 0.72);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+  }
+
   private spritePawHome(p: { x: number; y: number; homeX: number; homeY: number; init: boolean; side: -1 | 1 }): void {
-    p.homeX = this.kbCenterX + p.side * this.kbWidth * 0.20;
-    p.homeY = this.kbCenterY - this.kbHeight * 0.30;
+    p.homeX = this.kbCenterX + p.side * this.kbWidth * 0.22;
+    p.homeY = this.kbCenterY - this.kbHeight * 0.5 + 34;
     if (!p.init) {
       p.x = p.homeX;
       p.y = p.homeY;
@@ -1327,7 +1477,7 @@ export class KuroCatEngine {
     }
   }
 
-  /** 按键时让离键最近的那只爪子拍下去。 */
+  /** 按键时离键最近的那只爪子拍下去。 */
   private kickSpritePaw(keyX: number, keyY: number, now: number): void {
     const left = this.spritePaws[0];
     const right = this.spritePaws[1];
@@ -1335,7 +1485,7 @@ export class KuroCatEngine {
     this.spritePawHome(right);
     const paw = keyX < this.kbCenterX ? left : right;
     paw.tx = Math.max(this.kbCenterX - this.kbWidth * 0.42, Math.min(this.kbCenterX + this.kbWidth * 0.42, keyX));
-    paw.ty = Math.max(this.kbCenterY - this.kbHeight * 0.55, keyY - 3);
+    paw.ty = Math.max(this.kbCenterY - this.kbHeight * 0.42, keyY - 2);
     paw.at = now;
     paw.squash = 1;
     this.wakeAction();
@@ -1343,15 +1493,15 @@ export class KuroCatEngine {
 
   private updateSpritePaws(dt: number, now: number): void {
     if (!this.spriteCatId) return;
-    const k = Math.min(1, dt * 16);
+    const k = Math.min(1, dt * 18);
     for (const paw of this.spritePaws) {
       this.spritePawHome(paw);
-      const resting = now - paw.at > 190;
+      const resting = now - paw.at > 210;
       const tx = resting ? paw.homeX : paw.tx;
       const ty = resting ? paw.homeY : paw.ty;
       paw.x += (tx - paw.x) * k;
       paw.y += (ty - paw.y) * k;
-      if (paw.squash > 0) paw.squash = Math.max(0, paw.squash - dt * 5.5);
+      if (paw.squash > 0) paw.squash = Math.max(0, paw.squash - dt * 6);
     }
   }
 
@@ -1365,7 +1515,6 @@ export class KuroCatEngine {
   ): void {
     const inward = isLeft ? 1 : -1;
     const grip = Math.min(1, Math.max(0, (peekP - 0.22) / 0.3));
-    const kbTop = this.kbCenterY - this.kbHeight * 0.5;
     const span = this.logicalW * SPRITE_HEIGHT_RATIO;
     const paws: Array<[number, number]> = [
       [midY - span * 0.10, 1.05],
@@ -1392,17 +1541,8 @@ export class KuroCatEngine {
       ctx.strokeStyle = 'rgba(104, 88, 76, 0.38)';
       ctx.lineWidth = 1.1;
       ctx.stroke();
-      ctx.strokeStyle = 'rgba(120, 104, 92, 0.32)';
-      ctx.lineWidth = 0.9;
-      for (const dx of [-4.2, 0, 4.2]) {
-        ctx.beginPath();
-        ctx.moveTo(dx * k, -ry * 0.15);
-        ctx.lineTo(dx * k, -ry * 0.72);
-        ctx.stroke();
-      }
       ctx.restore();
     }
-    void kbTop;
   }
 
   /** 开心帧时在头顶飘几颗爱心。 */
@@ -1426,63 +1566,6 @@ export class KuroCatEngine {
       ctx.bezierCurveTo(x + s * 0.55, y - s * 1.45, x + s * 1.5, y - s * 0.55, x, y + s * 0.55);
       ctx.fill();
     }
-    ctx.restore();
-  }
-
-  /** 画两只白爪子，叠在键盘上面。 */
-  private drawSpritePaws(ctx: CanvasRenderingContext2D): void {
-    for (const paw of this.spritePaws) {
-      if (!paw.init) continue;
-      const squash = 1 - paw.squash * 0.22;
-      const rx = 11.5;
-      const ry = 8.6 * squash;
-      ctx.save();
-      ctx.translate(paw.x, paw.y);
-      // 投影
-      ctx.beginPath();
-      ctx.ellipse(0, 3.2, rx * 0.92, ry * 0.75, 0, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(58, 46, 40, 0.20)';
-      ctx.fill();
-      // 爪垫
-      ctx.beginPath();
-      ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
-      const grad = ctx.createLinearGradient(0, -ry, 0, ry);
-      grad.addColorStop(0, '#fdfaf6');
-      grad.addColorStop(1, '#e8ded4');
-      ctx.fillStyle = grad;
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(104, 88, 76, 0.38)';
-      ctx.lineWidth = 1.1;
-      ctx.stroke();
-      // 三个脚趾缝
-      ctx.strokeStyle = 'rgba(120, 104, 92, 0.35)';
-      ctx.lineWidth = 0.9;
-      for (const dx of [-4.6, 0, 4.6]) {
-        ctx.beginPath();
-        ctx.moveTo(dx, -ry * 0.15);
-        ctx.lineTo(dx, -ry * 0.78);
-        ctx.stroke();
-      }
-      ctx.restore();
-    }
-  }
-
-  /** 把透明 PNG 猫身画在键盘后面，带一点呼吸起伏。 */
-  private drawSpriteBody(ctx: CanvasRenderingContext2D, now: number, _peekP: number): void {
-    const spriteId = this.spriteCatId;
-    const frameImg = spriteId ? getSpriteImage(spriteId, this.pickSpriteFrame(now)) : null;
-    const img = frameImg ?? this.spriteImage;
-    if (!img || !img.complete || img.naturalWidth === 0 || img.naturalHeight === 0) return;
-    const drawH = this.logicalW * SPRITE_HEIGHT_RATIO;
-    const drawW = drawH * (img.naturalWidth / img.naturalHeight);
-    const kbTop = this.kbCenterY - this.kbHeight * 0.5;
-    const bottomY = kbTop + drawH * SPRITE_KB_OVERLAP;
-    const breathe = 1 + Math.sin(this.elapsed * 2.1) * 0.005;
-    const bob = Math.sin(this.elapsed * 2.1) * 1.4;
-    ctx.save();
-    ctx.translate(this.kbCenterX, bottomY + bob);
-    ctx.scale(breathe, 2 - breathe);
-    ctx.drawImage(img, -drawW * 0.5, -drawH, drawW, drawH);
     ctx.restore();
   }
 
