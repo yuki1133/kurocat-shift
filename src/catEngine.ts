@@ -21,6 +21,7 @@ import nienieEye1Url from './assets/nienie/nienie_eye1.png';
 import nienieTapLUrl from './assets/nienie/nienie_tapL.png';
 import nienieTapRUrl from './assets/nienie/nienie_tapR.png';
 import nienieMouseUrl from './assets/nienie/nienie_mouse.png';
+
 import mianmianEye0Url from './assets/mianmian/mianmian_eye0.png';
 import mianmianEye1Url from './assets/mianmian/mianmian_eye1.png';
 import mianmianBlinkUrl from './assets/mianmian/mianmian_blink.png';
@@ -280,6 +281,9 @@ const SPRITE_CAT_FRAMES: Record<string, SpriteFrameSet> = {
 const SPRITE_EYE_PATCHES: Record<string, string[]> = {
   nienie: [nienieEye0Url, nienieEye1Url],
   mianmian: [mianmianEye0Url, mianmianEye1Url],
+};
+const SPRITE_TAILS: Record<string, { url: string; root: [number, number] }> = {
+  // 尾巴绑骨暂缓：自动配准仍有可见接缝，等更干净的图层再启用
 };
 const spriteImageCache = new Map<string, HTMLImageElement>();
 function getSpriteImageByUrl(url: string): HTMLImageElement | null {
@@ -1128,6 +1132,12 @@ export class KuroCatEngine {
   private spriteBob = 0;
   private spriteLean = 0;
   private spriteLeanV = 0;
+  private rigPawL = 0;
+  private rigPawR = 0;
+  private rigPawLV = 0;
+  private rigPawRV = 0;
+  private rigTail = 0;
+  private rigTailV = 0;
   private spritePrevFrame: SpriteFrame | null = null;
   private spriteCurFrame: SpriteFrame | null = null;
   private spriteFrameChangedAt = 0;
@@ -1385,7 +1395,7 @@ export class KuroCatEngine {
       this.spriteCurFrame = frame;
       this.spriteFrameChangedAt = now;
     }
-    const blend = Math.min(1, Math.max(0, (now - this.spriteFrameChangedAt) / 110));
+    const blend = this.spritePrevFrame ? Math.min(1, Math.max(0, (now - this.spriteFrameChangedAt) / 110)) : 1;
 
     const m = this.spriteMetrics(img);
     const breathe = 1 + Math.sin(this.elapsed * 2.1) * 0.005;
@@ -1421,6 +1431,32 @@ export class KuroCatEngine {
     drawOne(frame, blend);
 
     if (frame === 'idle') this.drawSpriteEyePatches(ctx, spriteId, m, bob, img.naturalWidth);
+    this.drawSpriteTail(ctx, spriteId, m, bob);
+  }
+
+  /** 可动尾巴：绕根部锚点小幅摆动，叠加在帧之上。 */
+  private drawSpriteTail(
+    ctx: CanvasRenderingContext2D,
+    spriteId: string,
+    m: { drawW: number; drawH: number; bottomY: number; left: number; top: number },
+    bob: number,
+  ): void {
+    const cfg = SPRITE_TAILS[spriteId];
+    if (!cfg) return;
+    const img = getSpriteImageByUrl(cfg.url);
+    if (!img || !img.complete || img.naturalWidth === 0) return;
+
+    const sway = Math.sin(this.elapsed * 1.5) * 0.055 + this.spriteLean * 0.09 + this.spriteSquash * 0.03;
+    const rootX = -m.drawW * 0.5 + cfg.root[0] * m.drawW;
+    const rootY = -m.drawH + cfg.root[1] * m.drawH;
+
+    ctx.save();
+    ctx.translate(this.kbCenterX, m.bottomY + bob);
+    ctx.translate(rootX, rootY);
+    ctx.rotate(sway);
+    ctx.translate(-rootX, -rootY);
+    ctx.drawImage(img, -m.drawW * 0.5, -m.drawH, m.drawW, m.drawH);
+    ctx.restore();
   }
 
   /**
