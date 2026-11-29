@@ -10,11 +10,16 @@ import {
 import { catAudio } from './audio';
 import { resolveCustomSkin, type CatSkinConfig, type ResolvedSkin } from './catSkins';
 import { DaFeiYuRenderer, type DaFeiYuLayout } from './dafeiyuRenderer';
+import { SPRITE_EYES } from './spriteEyes';
 import mianmianIdleUrl from './assets/mianmian/mianmian_idle.png';
 import nienieIdleUrl from './assets/nienie/nienie_idle.png';
 import nienieBlinkUrl from './assets/nienie/nienie_blink.png';
 import nienieShyUrl from './assets/nienie/nienie_shy.png';
 import nienieHappyUrl from './assets/nienie/nienie_happy.png';
+import nienieEye0Url from './assets/nienie/nienie_eye0.png';
+import nienieEye1Url from './assets/nienie/nienie_eye1.png';
+import mianmianEye0Url from './assets/mianmian/mianmian_eye0.png';
+import mianmianEye1Url from './assets/mianmian/mianmian_eye1.png';
 import mianmianBlinkUrl from './assets/mianmian/mianmian_blink.png';
 import mianmianShyUrl from './assets/mianmian/mianmian_shy.png';
 import mianmianHappyUrl from './assets/mianmian/mianmian_happy.png';
@@ -248,13 +253,15 @@ const TAIL_CROSS_BLEND_RATE = 9;
 // ── 精灵猫（贴图管线）────────────────────────────────────────────────────────
 // 有些猫用 AI 生成的透明 PNG 当身体，质感直接来自图，代价是没有可动肢体：
 // 敲键盘时只有键帽和气泡动，猫本身只做呼吸起伏。
-export type SpriteFrame = 'idle' | 'blink' | 'shy' | 'happy';
-const SPRITE_CAT_FRAMES: Record<string, Record<SpriteFrame, string>> = {
+export type SpriteFrame = 'idle' | 'blink' | 'shy' | 'happy' | 'tapL' | 'tapR';
+type SpriteFrameSet = Partial<Record<SpriteFrame, string>> & { idle: string };
+const SPRITE_CAT_FRAMES: Record<string, SpriteFrameSet> = {
   mianmian: {
     idle: mianmianIdleUrl,
     blink: mianmianBlinkUrl,
     shy: mianmianShyUrl,
     happy: mianmianHappyUrl,
+    // tapL / tapR：等拍键帧素材到位后在此登记
   },
   nienie: {
     idle: nienieIdleUrl,
@@ -263,17 +270,25 @@ const SPRITE_CAT_FRAMES: Record<string, Record<SpriteFrame, string>> = {
     happy: nienieHappyUrl,
   },
 };
-// 每只猫眼睛在 idle 帧里的相对位置（x/y 为占宽高比例，r 为虹膜半径占宽比例）
-const SPRITE_EYES: Record<string, Array<{ x: number; y: number; r: number }>> = {
-  nienie: [
-    { x: 0.290, y: 0.212, r: 0.0290 },
-    { x: 0.438, y: 0.219, r: 0.0290 },
-  ],
-  mianmian: [
-    { x: 0.488, y: 0.231, r: 0.0310 },
-    { x: 0.634, y: 0.228, r: 0.0310 },
-  ],
-};const spriteImageCache = new Map<string, HTMLImageElement>();
+// 从 idle 帧抠下来的“真眼睛”贴片：贴在 blink 帧（闭眼、毛完整）上，移动贴片 = 眼睛在动
+const SPRITE_EYE_PATCHES: Record<string, string[]> = {
+  nienie: [nienieEye0Url, nienieEye1Url],
+  mianmian: [mianmianEye0Url, mianmianEye1Url],
+};
+const spriteImageCache = new Map<string, HTMLImageElement>();
+function getSpriteImageByUrl(url: string): HTMLImageElement | null {
+  let img = spriteImageCache.get(url);
+  if (!img) {
+    img = new Image();
+    img.src = url;
+    spriteImageCache.set(url, img);
+  }
+  return img;
+}
+function hasSpriteFrame(id: string, frame: SpriteFrame): boolean {
+  const frames = SPRITE_CAT_FRAMES[id];
+  return Boolean(frames && frames[frame]);
+}
 function getSpriteImage(id: string, frame: SpriteFrame = 'idle'): HTMLImageElement | null {
   const frames = SPRITE_CAT_FRAMES[id];
   if (!frames) return null;
@@ -1100,6 +1115,8 @@ export class KuroCatEngine {
   private spriteHappyUntil = 0;
   private spriteShyUntil = 0;
   private spriteTapTimes: number[] = [];
+  private spriteTapFrame: SpriteFrame | null = null;
+  private spriteTapUntil = 0;
   private spritePaws = [
     { x: 0, y: 0, tx: 0, ty: 0, homeX: 0, homeY: 0, squash: 0, at: 0, init: false, side: -1 as -1 | 1 },
     { x: 0, y: 0, tx: 0, ty: 0, homeX: 0, homeY: 0, squash: 0, at: 0, init: false, side: 1 as -1 | 1 },
@@ -1258,6 +1275,7 @@ export class KuroCatEngine {
   /** 根据当前状态选一张表情帧。 */
   private pickSpriteFrame(now: number): SpriteFrame {
     if (this.privacyMode) return 'blink';
+    if (this.spriteTapFrame && now < this.spriteTapUntil) return this.spriteTapFrame;
     if (now < this.spriteHappyUntil) return 'happy';
     if (now < this.spriteShyUntil) return 'shy';
     if (now - this.spriteBlinkAt < 150) return 'blink';
@@ -1345,71 +1363,51 @@ export class KuroCatEngine {
     if (!img || !img.complete || img.naturalWidth === 0) img = getSpriteImage(spriteId, 'idle');
     if (!img || !img.complete || img.naturalWidth === 0) return;
 
+    // idle 时用闭眼帧当底（毛和脸完整），再贴上从 idle 抠下来的真眼睛
+    const baseImg = frame === 'idle' ? getSpriteImage(spriteId, 'blink') : img;
     const m = this.spriteMetrics(img);
     const breathe = 1 + Math.sin(this.elapsed * 2.1) * 0.005;
     const bob = Math.sin(this.elapsed * 2.1) * 1.4;
     ctx.save();
     ctx.translate(this.kbCenterX, m.bottomY + bob);
     ctx.scale(breathe, 2 - breathe);
-    ctx.drawImage(img, -m.drawW * 0.5, -m.drawH, m.drawW, m.drawH);
+    if (baseImg && baseImg.complete && baseImg.naturalWidth > 0) {
+      const bm = this.spriteMetrics(baseImg);
+      ctx.drawImage(baseImg, -bm.drawW * 0.5, -bm.drawH, bm.drawW, bm.drawH);
+    } else {
+      ctx.drawImage(img, -m.drawW * 0.5, -m.drawH, m.drawW, m.drawH);
+    }
     ctx.restore();
 
-    if (frame === 'idle') this.drawSpriteEyes(ctx, m, bob);
+    if (frame === 'idle') this.drawSpriteEyePatches(ctx, spriteId, m, bob, img.naturalWidth);
   }
 
-  /** 代码眼球：盖住画死的眼睛，瞳孔朝光标方向偏移。 */
-  private drawSpriteEyes(
+  /** 把「真眼睛」贴片按光标方向偏移后贴回去。 */
+  private drawSpriteEyePatches(
     ctx: CanvasRenderingContext2D,
+    spriteId: string,
     m: { drawW: number; drawH: number; bottomY: number; left: number; top: number },
     bob: number,
+    sourceWidth: number,
   ): void {
-    const spriteId = this.spriteCatId;
-    if (!spriteId) return;
     const eyes = SPRITE_EYES[spriteId];
-    if (!eyes) return;
-
-    // 光标方向（-1..1），没有光标时朝正前
+    const patches = SPRITE_EYE_PATCHES[spriteId];
+    if (!eyes || !patches) return;
     const gx = Math.max(-1, Math.min(1, (this.lastMouseNX - 0.5) * 2.2));
     const gy = Math.max(-1, Math.min(1, (this.lastMouseNY - 0.5) * 1.6));
+    const scale = m.drawW / Math.max(1, sourceWidth); // 贴片按源图像素生成，按当前绘制宽度等比缩放
 
-    for (const e of eyes) {
-      const cx = m.left + e.x * m.drawW + Math.sin(this.elapsed * 0.9 + e.x * 6) * 0.6;
-      const cy = m.top + e.y * m.drawH + bob;
-      const r = e.r * m.drawW;
-      const R = r * 1.08;
-
-      ctx.save();
-      const grad = ctx.createRadialGradient(cx, cy - r * 0.25, r * 0.15, cx, cy, R);
-      grad.addColorStop(0, '#f7db92');
-      grad.addColorStop(0.55, '#e2a94a');
-      grad.addColorStop(1, '#b8791f');
-      ctx.beginPath();
-      ctx.arc(cx, cy, R, 0, Math.PI * 2);
-      ctx.fillStyle = grad;
-      ctx.fill();
-
-      // 瞳孔
-      const pr = r * 0.46;
-      const px = cx + gx * r * 0.36;
-      const py = cy + gy * r * 0.30;
-      ctx.beginPath();
-      ctx.arc(px, py, pr, 0, Math.PI * 2);
-      ctx.fillStyle = '#16120f';
-      ctx.fill();
-
-      // 高光
-      ctx.beginPath();
-      ctx.arc(px - pr * 0.42, py - pr * 0.5, pr * 0.34, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(255,255,255,0.92)';
-      ctx.fill();
-
-      // 上眼睑阴影
-      ctx.beginPath();
-      ctx.arc(cx, cy, R, Math.PI * 1.08, Math.PI * 1.92);
-      ctx.strokeStyle = 'rgba(64,52,42,0.55)';
-      ctx.lineWidth = Math.max(1.2, r * 0.16);
-      ctx.stroke();
-      ctx.restore();
+    for (let i = 0; i < eyes.length && i < patches.length; i++) {
+      const img = getSpriteImageByUrl(patches[i]);
+      if (!img || !img.complete || img.naturalWidth === 0) continue;
+      const e = eyes[i];
+      const offsetX = gx * e.r * m.drawW * 0.55;
+      const offsetY = gy * e.r * m.drawW * 0.45;
+      const drawW = img.naturalWidth * scale;
+      const drawH = img.naturalHeight * scale;
+      const cx = m.left + e.x * m.drawW + offsetX;
+      const cy = m.top + e.y * m.drawH + bob + offsetY;
+      ctx.drawImage(img, cx - drawW / 2, cy - drawH / 2, drawW, drawH);
     }
   }
 
@@ -1477,8 +1475,20 @@ export class KuroCatEngine {
     }
   }
 
-  /** 按键时离键最近的那只爪子拍下去。 */
-  private kickSpritePaw(keyX: number, keyY: number, now: number): void {
+  /** 按键时切到对应一侧的拍键帧（纯帧切换，没有素材则不动）。 */
+  private kickSpritePaw(keyX: number, _keyY: number, now: number): void {
+    const spriteId = this.spriteCatId;
+    if (!spriteId) return;
+    const sideFrame: SpriteFrame = keyX < this.kbCenterX ? 'tapL' : 'tapR';
+    if (!hasSpriteFrame(spriteId, sideFrame)) return;
+    this.spriteTapFrame = sideFrame;
+    this.spriteTapUntil = now + 170;
+    this.wakeAction();
+    return;
+    // 旧的手绘爪子逻辑已弃用（保留函数签名以兼容调用点）
+  }
+
+  private kickSpritePawObsolete(keyX: number, keyY: number, now: number): void {
     const left = this.spritePaws[0];
     const right = this.spritePaws[1];
     this.spritePawHome(left);
@@ -4236,19 +4246,7 @@ export class KuroCatEngine {
         ctx.restore();
       }
 
-      // Layer 3: 拍键盘的爪子（贴边时淡出）
-      if (peekP < 0.35) {
-        ctx.save();
-        if (peekP > 0.004) {
-          const { tx, ty, rot, pivotX, pivotY } = this.peekTransform;
-          ctx.translate(pivotX + tx, pivotY + ty);
-          ctx.rotate(rot);
-          ctx.translate(-pivotX, -pivotY);
-        }
-        if (peekP > 0.01) ctx.globalAlpha = Math.max(0, 1 - peekP * 3.0);
-        this.drawSpritePaws(ctx);
-        ctx.restore();
-      }
+      // Layer 3：拍键改为帧切换（idle 与 tapL/tapR 之间），不再绘制手绘爪子
 
       // Layer 4: 攀住屏幕边缘的爪子
       if (peekP > 0.22) {
