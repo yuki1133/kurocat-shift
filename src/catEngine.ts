@@ -21,6 +21,7 @@ import nienieEye1Url from './assets/nienie/nienie_eye1.png';
 import nienieTapLUrl from './assets/nienie/nienie_tapL.png';
 import nienieTapRUrl from './assets/nienie/nienie_tapR.png';
 import nienieMouseUrl from './assets/nienie/nienie_mouse.png';
+import nienieEyeSrcUrl from './assets/nienie/nienie_eyesrc.png';
 
 import mianmianEye0Url from './assets/mianmian/mianmian_eye0.png';
 import mianmianEye1Url from './assets/mianmian/mianmian_eye1.png';
@@ -282,6 +283,12 @@ const SPRITE_EYE_PATCHES: Record<string, string[]> = {
   nienie: [nienieEye0Url, nienieEye1Url],
   mianmian: [mianmianEye0Url, mianmianEye1Url],
 };
+// 眼睛贴片的取样源：必须是「睁眼」的那一张。
+// 所有帧的双眼都已抹掉，眼睛只由这里提供 —— 这样切帧时不会双影，也不会闭眼。
+const SPRITE_EYE_SOURCES: Record<string, string> = {
+  nienie: nienieEyeSrcUrl,
+};
+
 const SPRITE_TAILS: Record<string, { url: string; root: [number, number] }> = {
   // 尾巴绑骨暂缓：自动配准仍有可见接缝，等更干净的图层再启用
 };
@@ -1438,13 +1445,7 @@ export class KuroCatEngine {
       ctx.translate(this.kbCenterX, fm.bottomY + bob);
       ctx.rotate(lean);
       ctx.scale(breathe * (1 + squash * 0.012), (2 - breathe) * (1 - squash * 0.022));
-      const baseImg = fr === 'idle' ? getSpriteImage(spriteId, 'blink') : fImg;
-      if (baseImg && baseImg.complete && baseImg.naturalWidth > 0) {
-        const bm = this.spriteMetrics(baseImg);
-        ctx.drawImage(baseImg, -bm.drawW * 0.5, -bm.drawH, bm.drawW, bm.drawH);
-      } else {
-        ctx.drawImage(fImg, -fm.drawW * 0.5, -fm.drawH, fm.drawW, fm.drawH);
-      }
+      ctx.drawImage(fImg, -fm.drawW * 0.5, -fm.drawH, fm.drawW, fm.drawH);
       ctx.restore();
     };
 
@@ -1453,11 +1454,8 @@ export class KuroCatEngine {
     }
     drawOne(frame, blend);
 
-    // 眼睛贴片跟着“当前主要可见的那一帧”走，切换过程中也不掉眼，避免眼睛区域闪一下
-    const eyesVisible =
-      (frame === 'idle' && blend >= 0.5) ||
-      (frame !== 'idle' && blend < 0.5 && this.spritePrevFrame === 'idle');
-    if (eyesVisible) {
+    // 所有帧的双眼都已抹掉，眼睛只由贴片提供 —— 切帧时不会重影，也不会闭眼
+    if (true) {
       this.drawSpriteEyePatches(ctx, spriteId, m, bob, img.naturalWidth, {
         cx: this.kbCenterX,
         cy: m.bottomY + bob,
@@ -1507,7 +1505,8 @@ export class KuroCatEngine {
     xf: { cx: number; cy: number; rot: number; sx: number; sy: number },
   ): void {
     const eyes = SPRITE_EYES[spriteId];
-    const idleImg = getSpriteImage(spriteId, 'idle');
+    const eyeSrcUrl = SPRITE_EYE_SOURCES[spriteId];
+    const idleImg = eyeSrcUrl ? getSpriteImageByUrl(eyeSrcUrl) : getSpriteImage(spriteId, 'idle');
     if (!eyes || !idleImg || !idleImg.complete || idleImg.naturalWidth === 0) return;
 
     // 优先用窗口内光标（与贴图位置同一坐标系），没有时退回全屏归一化坐标
