@@ -832,8 +832,30 @@ export class KuroCatEngine {
     };
   }
 
+  /** 贴图猫的命中区：按贴图矩形切成 头/下巴/身体/尾巴。 */
+  private hitTestSpriteZoneLogical(lx: number, ly: number): CatHitZone {
+    const id = this.spriteCatId;
+    if (!id) return null;
+    const img = getSpriteImage(id, 'idle');
+    if (!img || !img.complete || img.naturalWidth === 0) return null;
+    const m = this.spriteMetrics(img);
+    const left = this.kbCenterX - m.drawW * 0.5;
+    const top = m.bottomY - m.drawH;
+    if (lx < left || lx > left + m.drawW || ly < top || ly > m.bottomY + 2) return null;
+    const u = (lx - left) / m.drawW;
+    const v = (ly - top) / m.drawH;
+    if (u > 0.76 && v > 0.52) return 'tail';
+    if (v < 0.30) return 'head';
+    if (v < 0.40) return 'chin';
+    return 'body';
+  }
+
   public hitTestCatZoneLogical(lx: number, ly: number): CatHitZone {
     if (this.spriteCatId && this.peekAmount > 0.35) return null;
+    if (this.spriteCatId) {
+      const spriteZone = this.hitTestSpriteZoneLogical(lx, ly);
+      if (spriteZone) return spriteZone;
+    }
     if (this.catBreed === 'dafeiyu') {
       if (this.peekAmount > 0.35) {
         const pivotX = this.keyboardLayout === '108' ? 268 : 192;
@@ -874,7 +896,8 @@ export class KuroCatEngine {
 
   public onCatTapAtClientPoint(clientX: number, clientY: number): CatHitZone {
     const zone = this.hitTestCatZoneAtClientPoint(clientX, clientY);
-    if (!zone || this.privacyMode) return zone;
+    if (this.privacyMode) return zone;
+    if (!zone && !this.spriteCatId) return zone;
     if (this.spriteCatId) {
       const nowMs = performance.now();
       this.spriteHappyUntil = nowMs + 1600;
@@ -1426,11 +1449,15 @@ export class KuroCatEngine {
     };
 
     if (blend < 1 && this.spritePrevFrame && this.spritePrevFrame !== frame) {
-      drawOne(this.spritePrevFrame, 1 - blend);
+      drawOne(this.spritePrevFrame, 1);
     }
     drawOne(frame, blend);
 
-    if (frame === 'idle') this.drawSpriteEyePatches(ctx, spriteId, m, bob, img.naturalWidth);
+    // 眼睛贴片跟着“当前主要可见的那一帧”走，切换过程中也不掉眼，避免眼睛区域闪一下
+    const eyesVisible =
+      (frame === 'idle' && blend >= 0.5) ||
+      (frame !== 'idle' && blend < 0.5 && this.spritePrevFrame === 'idle');
+    if (eyesVisible) this.drawSpriteEyePatches(ctx, spriteId, m, bob, img.naturalWidth);
     this.drawSpriteTail(ctx, spriteId, m, bob);
   }
 
@@ -1474,8 +1501,11 @@ export class KuroCatEngine {
     const idleImg = getSpriteImage(spriteId, 'idle');
     if (!eyes || !idleImg || !idleImg.complete || idleImg.naturalWidth === 0) return;
 
-    const gx = Math.max(-1, Math.min(1, (this.lastMouseNX - 0.5) * 2.2));
-    const gy = Math.max(-1, Math.min(1, (this.lastMouseNY - 0.5) * 1.6));
+    // 优先用窗口内光标（与贴图位置同一坐标系），没有时退回全屏归一化坐标
+    const lookX = this.hasPointerPosition ? this.cursorRelX : this.lastMouseNX;
+    const lookY = this.hasPointerPosition ? this.cursorRelY : this.lastMouseNY;
+    const gx = Math.max(-1, Math.min(1, (lookX - this.kbCenterX / Math.max(1, this.logicalW)) * 2.6));
+    const gy = Math.max(-1, Math.min(1, (lookY - 0.55) * 2.2));
     const iw = idleImg.naturalWidth;
     const ih = idleImg.naturalHeight;
     const scale = m.drawW / Math.max(1, sourceWidth);
@@ -1485,8 +1515,8 @@ export class KuroCatEngine {
       const dstCy = m.top + e.y * m.drawH + bob;
       const R = e.r * m.drawW * 1.55;      // 眼眶窗口半径（比虹膜略大，刚好包住眼睛）
       // 内容位移幅度（逻辑像素）
-      const shiftX = gx * e.r * m.drawW * 0.45;
-      const shiftY = gy * e.r * m.drawW * 0.35;
+      const shiftX = gx * e.r * m.drawW * 1.15;
+      const shiftY = gy * e.r * m.drawW * 0.9;
 
       ctx.save();
       ctx.beginPath();
@@ -1495,8 +1525,9 @@ export class KuroCatEngine {
       ctx.clip();
 
       // 从 idle 图里取一块（按 shift 偏移），画到固定窗口位置上
-      const srcCx = e.x * iw + shiftX / Math.max(1e-6, scale);
-      const srcCy = e.y * ih + shiftY / Math.max(1e-6, scale);
+      // 反向采样：窗口内显示的内容按光标方向偏移（采样区取反方向）
+      const srcCx = e.x * iw - shiftX / Math.max(1e-6, scale);
+      const srcCy = e.y * ih - shiftY / Math.max(1e-6, scale);
       const srcR = R / Math.max(1e-6, scale);
       const sx = srcCx - srcR;
       const sy = srcCy - srcR * 0.92;
@@ -3203,6 +3234,15 @@ export class KuroCatEngine {
           // Only unlock petting energy & purring after intentional back-and-forth / circular strokes (Fixes #13)
           if (this.petStrokeCount >= REQUIRED_STROKES) {
             const zone = this.hitTestCatZoneLogical(px, py);
+            if (this.spriteCatId && (zone === 'head' || zone === 'chin' || zone === 'body')) {
+              // 贴图猫：被摸就开心，连摸到一定次数转害羞
+              this.spriteHappyUntil = Math.max(this.spriteHappyUntil, now + 1500);
+              this.nextHeartAt = Math.min(this.nextHeartAt, now + 200);
+              if (this.petStrokeCount >= 3) {
+                this.spriteShyUntil = Math.max(this.spriteShyUntil, now + 1800);
+              }
+              this.wakeAction();
+            }
             if (zone === 'chin') {
               this.chinScratchEnergy = Math.min(1.4, this.chinScratchEnergy + dist * 0.018);
               this.nextHeartAt = Math.min(this.nextHeartAt, now + 180);
