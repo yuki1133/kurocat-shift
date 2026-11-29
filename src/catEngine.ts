@@ -750,6 +750,21 @@ export class KuroCatEngine {
     body: { x: number; y: number; rx: number; ry: number };
     tailPts: Vec2[];
   } {
+    if (this.spriteCatId) {
+      const drawH = this.logicalW * SPRITE_HEIGHT_RATIO;
+      const drawW = drawH * 0.9;
+      const kbTop = this.kbCenterY - this.kbHeight * 0.5;
+      const bottomY = kbTop + drawH * SPRITE_KB_OVERLAP;
+      const cx = this.kbCenterX;
+      const headY = bottomY - drawH * 0.78;
+      return {
+        nose: { x: cx, y: headY + 8, rx: 16, ry: 12 },
+        chin: { x: cx, y: headY + 28, rx: 26, ry: 14 },
+        head: { x: cx, y: headY, rx: drawW * 0.36, ry: drawH * 0.18 },
+        body: { x: cx, y: bottomY - drawH * 0.34, rx: drawW * 0.44, ry: drawH * 0.3 },
+        tailPts: [],
+      };
+    }
     if (this.catBreed === 'dafeiyu') {
       const pivotX = this.keyboardLayout === '108' ? 268 : 192;
       return {
@@ -783,6 +798,7 @@ export class KuroCatEngine {
   }
 
   public hitTestCatZoneLogical(lx: number, ly: number): CatHitZone {
+    if (this.spriteCatId && this.peekAmount > 0.35) return null;
     if (this.catBreed === 'dafeiyu') {
       if (this.peekAmount > 0.35) {
         const pivotX = this.keyboardLayout === '108' ? 268 : 192;
@@ -1031,6 +1047,7 @@ export class KuroCatEngine {
       if (this.catBreed === 'dafeiyu') this.dafeiyu.releaseSprites();
       this.spriteCatId = breedId;
       this.spriteImage = spriteImg;
+      for (const fr of ['idle', 'blink', 'shy', 'happy'] as SpriteFrame[]) getSpriteImage(breedId, fr);
       this.catBreed = 'black';
       this.customSkin = null;
       this.activeCatId = breedId;
@@ -1241,7 +1258,7 @@ export class KuroCatEngine {
   private drawSpriteLayer(ctx: CanvasRenderingContext2D): void {
     const h = this.handover;
     if (!h || !h.toSprite || !h.fromSprite) {
-      this.drawSpriteCat(ctx);
+      this.drawSpriteBody(ctx, performance.now(), 0);
       return;
     }
     const now = performance.now();
@@ -1338,46 +1355,31 @@ export class KuroCatEngine {
     }
   }
 
-  /**
-   * 贴边偷看：猫身大部分留在屏幕外，只让脑袋探进来，两只爪子攀住边缘。
-   */
-  private drawSpriteEdgePeek(ctx: CanvasRenderingContext2D, peekP: number): void {
-    const spriteId = this.spriteCatId;
-    if (!spriteId) return;
-    const img = getSpriteImage(spriteId, this.pickSpriteFrame(performance.now())) ?? this.spriteImage;
-    if (!img || !img.complete || img.naturalWidth === 0) return;
-
-    const edge = this.peekVisualEdge;
-
-    const drawH = this.logicalW * SPRITE_HEIGHT_RATIO;
-    const drawW = drawH * (img.naturalWidth / img.naturalHeight);
-    const kbTop = this.kbCenterY - this.kbHeight * 0.5;
-    const bottomY = kbTop + drawH * SPRITE_KB_OVERLAP;
-    const isLeft = edge === 'left';
-    const centerX = (isLeft ? 0 : this.logicalW) + (isLeft ? -1 : 1) * drawW * 0.30;
-    const breathe = 1 + Math.sin(this.elapsed * 2.1) * 0.006;
-
-    ctx.save();
-    ctx.translate(centerX, bottomY);
-    ctx.scale(breathe, 2 - breathe);
-    ctx.drawImage(img, -drawW * 0.5, -drawH, drawW, drawH);
-    ctx.restore();
-
-    const edgeX = isLeft ? 0 : this.logicalW;
+  /** 贴边时攀住屏幕边缘的两只爪子。 */
+  private drawSpriteGripPaws(
+    ctx: CanvasRenderingContext2D,
+    edgeX: number,
+    midY: number,
+    isLeft: boolean,
+    peekP: number,
+  ): void {
     const inward = isLeft ? 1 : -1;
-    const grip = Math.min(1, Math.max(0, (peekP - 0.62) / 0.3));
+    const grip = Math.min(1, Math.max(0, (peekP - 0.22) / 0.3));
+    const kbTop = this.kbCenterY - this.kbHeight * 0.5;
+    const span = this.logicalW * SPRITE_HEIGHT_RATIO;
     const paws: Array<[number, number]> = [
-      [kbTop + drawH * 0.22, 1],
-      [kbTop + drawH * 0.40, 0.86],
+      [midY - span * 0.10, 1.05],
+      [midY + span * 0.12, 0.92],
     ];
     for (const [py, k] of paws) {
-      const cx = edgeX + inward * (14 * k + 4);
-      const rx = 12.5 * k;
-      const ry = 9.5 * k;
+      const cx = edgeX + inward * (16 * k);
+      const rx = 13 * k;
+      const ry = 10 * k;
       ctx.save();
-      ctx.translate(cx, py + (1 - grip) * 10);
+      ctx.translate(cx, py + (1 - grip) * 14);
+      ctx.globalAlpha *= Math.min(1, grip * 1.4);
       ctx.beginPath();
-      ctx.ellipse(0, 2.6, rx * 0.9, ry * 0.7, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, 3, rx * 0.9, ry * 0.7, 0, 0, Math.PI * 2);
       ctx.fillStyle = 'rgba(58, 46, 40, 0.18)';
       ctx.fill();
       ctx.beginPath();
@@ -1400,6 +1402,7 @@ export class KuroCatEngine {
       }
       ctx.restore();
     }
+    void kbTop;
   }
 
   /** 开心帧时在头顶飘几颗爱心。 */
@@ -1465,9 +1468,9 @@ export class KuroCatEngine {
   }
 
   /** 把透明 PNG 猫身画在键盘后面，带一点呼吸起伏。 */
-  private drawSpriteCat(ctx: CanvasRenderingContext2D): void {
+  private drawSpriteBody(ctx: CanvasRenderingContext2D, now: number, _peekP: number): void {
     const spriteId = this.spriteCatId;
-    const frameImg = spriteId ? getSpriteImage(spriteId, this.pickSpriteFrame(performance.now())) : null;
+    const frameImg = spriteId ? getSpriteImage(spriteId, this.pickSpriteFrame(now)) : null;
     const img = frameImg ?? this.spriteImage;
     if (!img || !img.complete || img.naturalWidth === 0 || img.naturalHeight === 0) return;
     const drawH = this.logicalW * SPRITE_HEIGHT_RATIO;
@@ -4118,6 +4121,75 @@ export class KuroCatEngine {
     const breath = Math.sin(this.breathPhase) * (1.0 + this.sleepAmount * 0.65);
     const purrShift = this.squintAmount > 0.4 ? Math.sin(this.elapsed * 22) * 0.45 * this.squintAmount : 0;
 
+    if (this.spriteCatId) {
+      const now = performance.now();
+      const peekP = Math.max(0, Math.min(1, this.peekAmount));
+
+      // Layer 1: 猫身（贴边时同样绘制，靠 peekTransform 移出屏幕，只留头在边缘）
+      ctx.save();
+      if (peekP > 0.004) {
+        const { tx, ty, rot, pivotX, pivotY } = this.peekTransform;
+        ctx.translate(pivotX + tx, pivotY + ty);
+        ctx.rotate(rot);
+        ctx.translate(-pivotX, -pivotY);
+      }
+      try {
+        if (this.handover && this.handover.toSprite) this.drawSpriteLayer(ctx);
+        else this.drawSpriteBody(ctx, now, peekP);
+      } catch (err) {
+        console.error('sprite cat render failed', err);
+      }
+      ctx.restore();
+
+      // Layer 2: 键盘 & 鼠标（贴边时淡出）
+      if (peekP < 0.78) {
+        ctx.save();
+        if (peekP > 0.01) {
+          ctx.globalAlpha = Math.max(0, 1 - peekP * 1.35);
+          ctx.translate(0, peekP * 54);
+        }
+        this.drawMiniMouse(ctx);
+        this.drawKeyboard(ctx);
+        ctx.restore();
+      }
+
+      // Layer 3: 拍键盘的爪子（贴边时淡出）
+      if (peekP < 0.35) {
+        ctx.save();
+        if (peekP > 0.004) {
+          const { tx, ty, rot, pivotX, pivotY } = this.peekTransform;
+          ctx.translate(pivotX + tx, pivotY + ty);
+          ctx.rotate(rot);
+          ctx.translate(-pivotX, -pivotY);
+        }
+        if (peekP > 0.01) ctx.globalAlpha = Math.max(0, 1 - peekP * 3.0);
+        this.drawSpritePaws(ctx);
+        ctx.restore();
+      }
+
+      // Layer 4: 攀住屏幕边缘的爪子
+      if (peekP > 0.22) {
+        const s = Math.max(0.001, uniformScale);
+        const leftEdge = -offsetX / s;
+        const rightEdge = (cw - offsetX) / s;
+        const topEdge = -offsetY / s;
+        const bottomEdge = (ch - offsetY) / s;
+        const midY = (topEdge + bottomEdge) * 0.5;
+        const isLeft = this.peekVisualEdge === 'left';
+        const edgeX = isLeft ? leftEdge : rightEdge;
+        this.drawSpriteGripPaws(ctx, edgeX, midY, isLeft, peekP);
+      }
+
+      // Layer 5: 按键气泡 & 鼠标徽标
+      if (this.showKeyBubbles && !this.privacyMode && peekP < 0.4) {
+        this.drawKeyBubbles(ctx);
+        this.drawMouseBadges(ctx);
+      }
+      this.drawSpriteHearts(ctx);
+      ctx.restore();
+      return;
+    }
+
     if (this.catBreed === 'dafeiyu') {
       const now = performance.now();
       const layout = this.buildDaFeiYuLayout();
@@ -4192,14 +4264,9 @@ export class KuroCatEngine {
         ctx.globalAlpha = Math.max(0, 1 - peekP * 1.35);
         ctx.translate(0, peekP * 54);
       }
-      if (this.spriteCatId || (this.handover && this.handover.toSprite)) {
-        if (this.spriteCatId && peekP >= 0.62) this.drawSpriteEdgePeek(ctx, peekP);
-        else this.drawSpriteLayer(ctx);
-      }
+      if (this.spriteCatId || (this.handover && this.handover.toSprite)) this.drawSpriteLayer(ctx);
       this.drawMiniMouse(ctx);
       this.drawKeyboard(ctx);
-      if (this.spriteCatId) this.drawSpritePaws(ctx);
-      if (this.spriteCatId) this.drawSpriteHearts(ctx);
       ctx.restore();
     }
 
@@ -4225,15 +4292,6 @@ export class KuroCatEngine {
       return;
     }
 
-    if (this.spriteCatId) {
-      ctx.restore();
-      if (this.showKeyBubbles && !this.privacyMode && peekP < 0.4) {
-        this.drawKeyBubbles(ctx);
-        this.drawMouseBadges(ctx);
-      }
-      ctx.restore();
-      return;
-    }
 
     // Layer 2: Plush cat tail (tucks away cleanly when peeking from edge!)
     if (peekP < 0.55) {
