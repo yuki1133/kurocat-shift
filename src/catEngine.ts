@@ -1457,7 +1457,15 @@ export class KuroCatEngine {
     const eyesVisible =
       (frame === 'idle' && blend >= 0.5) ||
       (frame !== 'idle' && blend < 0.5 && this.spritePrevFrame === 'idle');
-    if (eyesVisible) this.drawSpriteEyePatches(ctx, spriteId, m, bob, img.naturalWidth);
+    if (eyesVisible) {
+      this.drawSpriteEyePatches(ctx, spriteId, m, bob, img.naturalWidth, {
+        cx: this.kbCenterX,
+        cy: m.bottomY + bob,
+        rot: this.spriteLean * 0.022,
+        sx: breathe * (1 + squash * 0.012),
+        sy: (2 - breathe) * (1 - squash * 0.022),
+      });
+    }
     this.drawSpriteTail(ctx, spriteId, m, bob);
   }
 
@@ -1496,6 +1504,7 @@ export class KuroCatEngine {
     m: { drawW: number; drawH: number; bottomY: number; left: number; top: number },
     bob: number,
     sourceWidth: number,
+    xf: { cx: number; cy: number; rot: number; sx: number; sy: number },
   ): void {
     const eyes = SPRITE_EYES[spriteId];
     const idleImg = getSpriteImage(spriteId, 'idle');
@@ -1510,13 +1519,19 @@ export class KuroCatEngine {
     const ih = idleImg.naturalHeight;
     const scale = m.drawW / Math.max(1, sourceWidth);
 
+    // 跟随身体的同一套变换，否则身体一倾斜眼睛就偏
+    ctx.save();
+    ctx.translate(xf.cx, xf.cy);
+    ctx.rotate(xf.rot);
+    ctx.scale(xf.sx, xf.sy);
+
     for (const e of eyes) {
-      const dstCx = m.left + e.x * m.drawW;
-      const dstCy = m.top + e.y * m.drawH + bob;
+      const dstCx = -m.drawW * 0.5 + e.x * m.drawW;
+      const dstCy = -m.drawH + e.y * m.drawH;
       const R = e.r * m.drawW * 1.55;      // 眼眶窗口半径（比虹膜略大，刚好包住眼睛）
       // 内容位移幅度（逻辑像素）
-      const shiftX = gx * e.r * m.drawW * 1.15;
-      const shiftY = gy * e.r * m.drawW * 0.9;
+      const shiftX = gx * e.r * m.drawW * 0.55;
+      const shiftY = gy * e.r * m.drawW * 0.42;
 
       ctx.save();
       ctx.beginPath();
@@ -1536,6 +1551,7 @@ export class KuroCatEngine {
       ctx.drawImage(idleImg, sx, sy, sw, sh, dstCx - R, dstCy - R * 0.92, R * 2, R * 0.92 * 2);
       ctx.restore();
     }
+    ctx.restore();
   }
 
   /** 两只爪子 + 连着身体的前肢，按键时伸过去拍。 */
@@ -3232,9 +3248,10 @@ export class KuroCatEngine {
           }
 
           // Only unlock petting energy & purring after intentional back-and-forth / circular strokes (Fixes #13)
-          if (this.petStrokeCount >= REQUIRED_STROKES) {
+          if (this.petStrokeCount >= (this.spriteCatId ? 1 : REQUIRED_STROKES)) {
             const zone = this.hitTestCatZoneLogical(px, py);
-            if (this.spriteCatId && (zone === 'head' || zone === 'chin' || zone === 'body')) {
+            const spritePetZone = this.spriteCatId ? this.hitTestSpriteZoneLogical(px, py) : null;
+            if (this.spriteCatId && (spritePetZone === 'head' || spritePetZone === 'chin' || spritePetZone === 'body')) {
               // 贴图猫：被摸就开心，连摸到一定次数转害羞
               this.spriteHappyUntil = Math.max(this.spriteHappyUntil, now + 1500);
               this.nextHeartAt = Math.min(this.nextHeartAt, now + 200);
