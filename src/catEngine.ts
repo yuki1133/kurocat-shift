@@ -1167,6 +1167,11 @@ export class KuroCatEngine {
   private rigPawLV = 0;
   private rigPawRV = 0;
   private rigTail = 0;
+  // 整只猫跟随光标（替代瞳孔跟随）
+  private spriteFollowX = 0;
+  private spriteFollowY = 0;
+  private spriteFollowVX = 0;
+  private spriteFollowVY = 0;
   private rigTailV = 0;
   private spritePrevFrame: SpriteFrame | null = null;
   private spriteCurFrame: SpriteFrame | null = null;
@@ -1434,6 +1439,9 @@ export class KuroCatEngine {
     const lean = this.spriteLean * 0.022;
 
     // 画一帧：idle 用闭眼帧当底 + 真眼贴片；其他帧直接画
+    const followX = this.spriteFollowX;
+    const followY = this.spriteFollowY;
+
     const drawOne = (fr: SpriteFrame, alpha: number) => {
       if (alpha <= 0.01) return;
       let fImg = getSpriteImage(spriteId, fr);
@@ -1442,7 +1450,7 @@ export class KuroCatEngine {
       const fm = this.spriteMetrics(fImg);
       ctx.save();
       ctx.globalAlpha *= alpha;
-      ctx.translate(this.kbCenterX, fm.bottomY + bob);
+      ctx.translate(this.kbCenterX + followX, fm.bottomY + bob + followY);
       ctx.rotate(lean);
       ctx.scale(breathe * (1 + squash * 0.012), (2 - breathe) * (1 - squash * 0.022));
       ctx.drawImage(fImg, -fm.drawW * 0.5, -fm.drawH, fm.drawW, fm.drawH);
@@ -1457,8 +1465,8 @@ export class KuroCatEngine {
     // 所有帧的双眼都已抹掉，眼睛只由贴片提供 —— 切帧时不会重影，也不会闭眼
     if (true) {
       this.drawSpriteEyePatches(ctx, spriteId, m, bob, img.naturalWidth, {
-        cx: this.kbCenterX,
-        cy: m.bottomY + bob,
+        cx: this.kbCenterX + this.spriteFollowX,
+        cy: m.bottomY + bob + this.spriteFollowY,
         rot: this.spriteLean * 0.022,
         sx: breathe * (1 + squash * 0.012),
         sy: (2 - breathe) * (1 - squash * 0.022),
@@ -1509,11 +1517,9 @@ export class KuroCatEngine {
     const idleImg = eyeSrcUrl ? getSpriteImageByUrl(eyeSrcUrl) : getSpriteImage(spriteId, 'idle');
     if (!eyes || !idleImg || !idleImg.complete || idleImg.naturalWidth === 0) return;
 
-    // 优先用窗口内光标（与贴图位置同一坐标系），没有时退回全屏归一化坐标
-    const lookX = this.hasPointerPosition ? this.cursorRelX : this.lastMouseNX;
-    const lookY = this.hasPointerPosition ? this.cursorRelY : this.lastMouseNY;
-    const gx = Math.max(-1, Math.min(1, (lookX - this.kbCenterX / Math.max(1, this.logicalW)) * 2.6));
-    const gy = Math.max(-1, Math.min(1, (lookY - 0.55) * 2.2));
+    // 瞳孔不再跟随光标（改为整只猫跟随），这里保持 0
+    const gx = 0;
+    const gy = 0;
     const iw = idleImg.naturalWidth;
     const ih = idleImg.naturalHeight;
     const scale = m.drawW / Math.max(1, sourceWidth);
@@ -3406,6 +3412,23 @@ export class KuroCatEngine {
       this.spriteLeanV += (targetLean - this.spriteLean) * 26 * dt;
       this.spriteLeanV *= Math.max(0, 1 - dt * 7);
       this.spriteLean += this.spriteLeanV * dt;
+      // 整只猫朝光标方向轻微移动（弹簧阻尼，不会飘）
+      {
+        const lookX = this.hasPointerPosition ? this.cursorRelX : this.lastMouseNX;
+        const lookY = this.hasPointerPosition ? this.cursorRelY : this.lastMouseNY;
+        const idleImg = getSpriteImage(this.spriteCatId, 'idle');
+        const drawW = idleImg && idleImg.naturalWidth > 0 ? this.spriteMetrics(idleImg).drawW : 200;
+        const cxNorm = this.kbCenterX / Math.max(1, this.logicalW);
+        const cyNorm = 0.72;
+        const maxX = drawW * 0.075;
+        const maxY = drawW * 0.045;
+        const tx = Math.max(-maxX, Math.min(maxX, (lookX - cxNorm) * maxX * 2.4));
+        const ty = Math.max(-maxY, Math.min(maxY, (lookY - cyNorm) * maxY * 2.0));
+        this.spriteFollowVX += ((tx - this.spriteFollowX) * 26 - this.spriteFollowVX * 8) * dt;
+        this.spriteFollowVY += ((ty - this.spriteFollowY) * 26 - this.spriteFollowVY * 8) * dt;
+        this.spriteFollowX += this.spriteFollowVX * dt;
+        this.spriteFollowY += this.spriteFollowVY * dt;
+      }
       if (!this.spriteNextBlinkAt) this.spriteNextBlinkAt = now + 2500 + Math.random() * 2500;
       if (now >= this.spriteNextBlinkAt) {
         this.spriteBlinkAt = now;
