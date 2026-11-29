@@ -22,6 +22,10 @@ import nienieTapLUrl from './assets/nienie/nienie_tapL.png';
 import nienieTapRUrl from './assets/nienie/nienie_tapR.png';
 import nienieMouseUrl from './assets/nienie/nienie_mouse.png';
 import nienieEyeSrcUrl from './assets/nienie/nienie_eyesrc.png';
+import nienieIlIdleUrl from './assets/nienie_il/idle.png';
+import nienieIlBodyUrl from './assets/nienie_il/body_full.png';
+import nienieIlLegLUrl from './assets/nienie_il/legL_full.png';
+import nienieIlLegRUrl from './assets/nienie_il/legR_full.png';
 
 import mianmianEye0Url from './assets/mianmian/mianmian_eye0.png';
 import mianmianEye1Url from './assets/mianmian/mianmian_eye1.png';
@@ -268,6 +272,9 @@ const SPRITE_CAT_FRAMES: Record<string, SpriteFrameSet> = {
     happy: mianmianHappyUrl,
     // tapL / tapR：等拍键帧素材到位后在此登记
   },
+  nienie_il: {
+    idle: nienieIlIdleUrl,
+  },
   nienie: {
     idle: nienieIdleUrl,
     blink: nienieBlinkUrl,
@@ -287,6 +294,20 @@ const SPRITE_EYE_PATCHES: Record<string, string[]> = {
 // 所有帧的双眼都已抹掉，眼睛只由这里提供 —— 这样切帧时不会双影，也不会闭眼。
 const SPRITE_EYE_SOURCES: Record<string, string> = {
   nienie: nienieEyeSrcUrl,
+};
+
+// 插画版绑骨猫：身体 + 左右前腿（可绕肩点旋转）
+const SPRITE_RIGS: Record<
+  string,
+  { body: string; legL: string; legR: string; anchorL: [number, number]; anchorR: [number, number] }
+> = {
+  nienie_il: {
+    body: nienieIlBodyUrl,
+    legL: nienieIlLegLUrl,
+    legR: nienieIlLegRUrl,
+    anchorL: [0.3831, 0.6765],
+    anchorR: [0.5454, 0.6765],
+  },
 };
 
 const SPRITE_TAILS: Record<string, { url: string; root: [number, number] }> = {
@@ -1172,6 +1193,9 @@ export class KuroCatEngine {
   private spriteFollowY = 0;
   private spriteFollowVX = 0;
   private spriteFollowVY = 0;
+  // 绑骨猫的前腿角度（弧度）与角速度
+  private rigLegLAng: number[] = [0, 0];
+  private rigLegRAng: number[] = [0, 0];
   private rigTailV = 0;
   private spritePrevFrame: SpriteFrame | null = null;
   private spriteCurFrame: SpriteFrame | null = null;
@@ -1418,6 +1442,11 @@ export class KuroCatEngine {
   private drawSpriteBody(ctx: CanvasRenderingContext2D, now: number, _peekP: number): void {
     const spriteId = this.spriteCatId;
     if (!spriteId) return;
+    const rigCfg = SPRITE_RIGS[spriteId];
+    if (rigCfg) {
+      this.drawRigCat(ctx, rigCfg, now);
+      return;
+    }
     const frame = this.pickSpriteFrame(now);
     let img = getSpriteImage(spriteId, frame);
     // 帧还没解码完就退回 idle，绝不让猫凭空消失
@@ -1473,6 +1502,46 @@ export class KuroCatEngine {
       });
     }
     this.drawSpriteTail(ctx, spriteId, m, bob);
+  }
+
+  /** 绑骨渲染：身体 + 左右前腿绕肩点旋转（插画版捏捏）。 */
+  private drawRigCat(
+    ctx: CanvasRenderingContext2D,
+    cfg: { body: string; legL: string; legR: string; anchorL: [number, number]; anchorR: [number, number] },
+    _now: number,
+  ): void {
+    const bodyImg = getSpriteImageByUrl(cfg.body);
+    if (!bodyImg || !bodyImg.complete || bodyImg.naturalWidth === 0) return;
+    const m = this.spriteMetrics(bodyImg);
+    const bob = Math.sin(this.elapsed * 2.1) * 1.3 + this.spriteBob * 2.6;
+    const lean = this.spriteLean * 0.02;
+    const breathe = 1 + Math.sin(this.elapsed * 2.1) * 0.006;
+
+    ctx.save();
+    ctx.translate(this.kbCenterX + this.spriteFollowX, m.bottomY + bob + this.spriteFollowY);
+    ctx.rotate(lean);
+    ctx.scale(breathe, 2 - breathe);
+
+    // 身体
+    ctx.drawImage(bodyImg, -m.drawW * 0.5, -m.drawH, m.drawW, m.drawH);
+
+    // 两条腿：绕肩点旋转
+    const drawLeg = (url: string, anchor: [number, number], ang: number) => {
+      const img = getSpriteImageByUrl(url);
+      if (!img || !img.complete || img.naturalWidth === 0) return;
+      const ax = -m.drawW * 0.5 + anchor[0] * m.drawW;
+      const ay = -m.drawH + anchor[1] * m.drawH;
+      ctx.save();
+      ctx.translate(ax, ay);
+      ctx.rotate(ang);
+      ctx.translate(-ax, -ay);
+      ctx.drawImage(img, -m.drawW * 0.5, -m.drawH, m.drawW, m.drawH);
+      ctx.restore();
+    };
+    drawLeg(cfg.legL, cfg.anchorL, this.rigLegLAng[0]);
+    drawLeg(cfg.legR, cfg.anchorR, this.rigLegRAng[0]);
+
+    ctx.restore();
   }
 
   /** 可动尾巴：绕根部锚点小幅摆动，叠加在帧之上。 */
@@ -1628,6 +1697,14 @@ export class KuroCatEngine {
     const spriteId = this.spriteCatId;
     if (!spriteId) return;
     const sideFrame: SpriteFrame = keyX < this.kbCenterX ? 'tapL' : 'tapR';
+    // 绑骨猫没有 tap 帧，先驱动腿，再做帧判断
+    if (SPRITE_RIGS[spriteId]) {
+      const kick = keyX < this.kbCenterX ? 0.30 : -0.30;
+      if (keyX < this.kbCenterX) this.rigLegLAng[1] += kick;
+      else this.rigLegRAng[1] -= kick;
+      this.wakeAction();
+      return;
+    }
     if (!hasSpriteFrame(spriteId, sideFrame)) return;
     this.spriteTapFrame = sideFrame;
     this.spriteTapUntil = now + 170;
@@ -3428,6 +3505,12 @@ export class KuroCatEngine {
         this.spriteFollowVY += ((ty - this.spriteFollowY) * 26 - this.spriteFollowVY * 8) * dt;
         this.spriteFollowX += this.spriteFollowVX * dt;
         this.spriteFollowY += this.spriteFollowVY * dt;
+      }
+      // 绑骨腿：弹簧回中
+      for (const arr of [this.rigLegLAng, this.rigLegRAng]) {
+        arr[1] += (-arr[0] * 150 - arr[1] * 16) * dt;
+        arr[0] += arr[1] * dt;
+        arr[0] = Math.max(-0.24, Math.min(0.24, arr[0]));
       }
       if (!this.spriteNextBlinkAt) this.spriteNextBlinkAt = now + 2500 + Math.random() * 2500;
       if (now >= this.spriteNextBlinkAt) {
